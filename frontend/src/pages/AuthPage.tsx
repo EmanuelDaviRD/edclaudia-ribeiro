@@ -15,17 +15,36 @@ export const AuthPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const formatPhone = (value: string): string => {
+    const digits = value.replace(/\D/g, '');
+    if (digits.length <= 2) return digits;
+    if (digits.length <= 7) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`;
+  };
+
+  const isValidPhone = (value: string): boolean => {
+    const digits = value.replace(/\D/g, '');
+    if (!digits) return true; // opcional: vazio é permitido
+    return digits.length === 10 || digits.length === 11;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setPhoneError('');
     setSubmitting(true);
     try {
       if (mode === 'login') {
         await login(email, password);
       } else {
+        if (phone && !isValidPhone(phone)) {
+          setPhoneError('Informe um número válido com 10 ou 11 dígitos.');
+          return;
+        }
         await register({ name, email, password, phone: phone || undefined });
       }
       navigate(redirect);
@@ -150,12 +169,22 @@ export const AuthPage: React.FC = () => {
                     <Phone className="w-4 h-4 text-muted absolute left-4 top-1/2 -translate-y-1/2" />
                     <input
                       type="tel"
+                      inputMode="numeric"
+                      maxLength={15}
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
+                      onChange={(e) => {
+                        setPhone(formatPhone(e.target.value));
+                        setPhoneError('');
+                      }}
                       placeholder="(11) 99999-9999"
-                      className="w-full pl-11 pr-4 py-3 rounded-full bg-silk border border-sand-deep text-sm focus:outline-none focus:border-terracotta"
+                      className={`w-full pl-11 pr-4 py-3 rounded-full bg-silk border border-sand-deep text-sm focus:outline-none focus:border-terracotta ${
+                        phoneError ? 'border-terracotta' : ''
+                      }`}
                     />
                   </div>
+                  {phoneError && (
+                    <p className="text-xs text-burgundy mt-1 mb-3">{phoneError}</p>
+                  )}
                 </div>
               )}
 
