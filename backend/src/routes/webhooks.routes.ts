@@ -1,9 +1,61 @@
-import { Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
+import crypto from 'crypto';
 import { OrderStatus } from '@prisma/client';
 import { fetchMercadoPagoPayment } from '../lib/mercadopago';
 import { prisma } from '../lib/prisma';
+import { env } from '../config/env';
 
 const router = Router();
+
+function captureRawBody(req: Request, res: Response, next: NextFunction): void {
+  const chunks: Buffer[] = [];
+  req.on('data', (chunk: Buffer) => chunks.push(chunk));
+  req.on('end', () => {
+    (req as Request & { rawBody?: string }).rawBody = Buffer.concat(chunks).toString('utf8');
+    next();
+  });
+  req.on('error', next);
+}
+
+function verifyMercadoPagoSignature(req: Request): { valid: boolean; reason?: string } {
+  const secret = env.mpWebhookSecret;
+  if (!secret) {
+    console.warn('[Mercado Pago Webhook] MP_WEBHOOK_SECRET não definido — pulando validação de assinatura (ambiente local).');
+    return { valid: true };
+  }
+
+  const signature = req.headers['x-signature'] as string | undefined;
+  if (!signature) {
+    return { valid: false, reason: 'Header x-signature ausente.' };
+  }
+
+  let timestamp = '';
+  let v1 = '';
+  for (const part of signature.split(',')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq);
+    const value = part.slice(eq + 1);
+    if (key === 't') timestamp = value;
+    if (key === 'v1') v1 = value;
+  }
+
+  if (!timestamp || !v1) {
+    return { valid: false, reason: 'Formato de assinatura inválido.' };
+  }
+
+  const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
+  const payload = `${timestamp}.${rawBody}`;
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+
+  const expectedBuf = Buffer.from(expected, 'hex');
+  const v1Buf = Buffer.from(v1, 'hex');
+  if (expectedBuf.length !== v1Buf.length || !crypto.timingSafeEqual(expectedBuf, v1Buf)) {
+    return { valid: false, reason: 'Assinatura HMAC-SHA256 inválida.' };
+  }
+
+  return { valid: true };
+}
 
 function mapMercadoPagoStatus(mpStatus?: string): OrderStatus | null {
   switch (mpStatus) {
@@ -23,10 +75,17 @@ function mapMercadoPagoStatus(mpStatus?: string): OrderStatus | null {
   }
 }
 
-router.post('/mercadopago', async (req, res, next) => {
+router.post('/mercadopago', captureRawBody, async (req, res, next) => {
   try {
     const body = req.body || {};
     const query = req.query || {};
+
+    const signatureCheck = verifyMercadoPagoSignature(req);
+    if (!signatureCheck.valid) {
+      console.warn(`[Mercado Pago Webhook] Assinatura inválida: ${signatureCheck.reason}`);
+      res.status(401).json({ error: 'Assinatura inválida.' });
+      return;
+    }
 
     const topic = String(body.type || body.topic || query.type || query.topic || '');
     const paymentId = String(
