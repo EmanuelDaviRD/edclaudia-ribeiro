@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { OrderStatus, Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../config/env';
-import { createPixPayment } from '../lib/mercadopago';
+import { createPixPayment, createCheckoutPreference } from '../lib/mercadopago';
 import { prisma } from '../lib/prisma';
 import { requireAdmin, requireAuth } from '../middlewares/auth';
 import { AppError } from '../middlewares/errorHandler';
@@ -128,7 +128,7 @@ router.post('/', requireAuth, async (req, res, next) => {
         if (updated.count === 0) {
           throw new AppError(
             `Estoque insuficiente para "${variant.product.name}" (${variant.label}). Disponível: ${variant.stockQuantity}.`,
-            409
+            400
           );
         }
 
@@ -198,9 +198,16 @@ router.post('/', requireAuth, async (req, res, next) => {
       qrCode?: string;
       qrCodeBase64?: string;
       ticketUrl?: string;
+      initPoint?: string;
+      sandboxInitPoint?: string;
+      preferenceId?: string;
     } | null = null;
 
-    if (data.paymentMethod === 'PIX' && env.mpAccessToken) {
+    if (!env.mpAccessToken) {
+      console.warn(
+        '[Mercado Pago] MP_ACCESS_TOKEN não configurado — não será gerada preferência de pagamento. Configure MP_ACCESS_TOKEN no Render.'
+      );
+    } else if (data.paymentMethod === 'PIX') {
       try {
         const mpPayment = await createPixPayment({
           orderId: order.id,
@@ -227,6 +234,37 @@ router.post('/', requireAuth, async (req, res, next) => {
         }
       } catch (mpError) {
         console.warn('[Mercado Pago] Falha ao gerar cobrança Pix:', mpError);
+      }
+    } else if (data.paymentMethod === 'CREDIT_CARD' || data.paymentMethod === 'DEBIT_CARD') {
+      try {
+        const preference = await createCheckoutPreference({
+          orderId: order.id,
+          amount: Number(order.total),
+          payerEmail: order.user.email,
+          payerName: order.user.name,
+          items: order.items.map((item) => ({
+            id: item.productVariantId,
+            title: item.variant.product.name,
+            quantity: item.quantity,
+            unit_price: Number(item.unitPrice),
+          })),
+        });
+
+        if (preference?.id) {
+          await prisma.order.update({
+            where: { id: order.id },
+            data: { externalPaymentId: String(preference.id) },
+          });
+
+          paymentInfo = {
+            externalPaymentId: String(preference.id),
+            initPoint: preference.initPoint,
+            sandboxInitPoint: preference.sandboxInitPoint,
+            preferenceId: String(preference.id),
+          };
+        }
+      } catch (mpError) {
+        console.warn('[Mercado Pago] Falha ao gerar preferência de checkout:', mpError);
       }
     }
 
@@ -343,6 +381,32 @@ router.patch('/:id/status', requireAuth, requireAdmin, async (req, res, next) =>
     });
 
     res.json(order);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: String(req.params.id) },
+      include: { items: true },
+    });
+
+    if (!order) {
+      throw new AppError('Pedido não encontrado.', 404);
+    }
+
+    if (order.status !== OrderStatus.CANCELED) {
+      throw new AppError('Apenas pedidos cancelados podem ser excluídos.', 400);
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.orderItem.deleteMany({ where: { orderId: order.id } });
+      await tx.order.delete({ where: { id: order.id } });
+    });
+
+    res.status(204).send();
   } catch (err) {
     next(err);
   }

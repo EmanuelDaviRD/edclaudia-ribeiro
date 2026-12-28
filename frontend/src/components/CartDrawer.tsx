@@ -179,6 +179,9 @@ export const CartDrawer: React.FC = () => {
                       >
                         <Minus className="w-3 h-3" />
                       </button>
+                      {item.quantity >= item.maxStock && item.maxStock > 0 && (
+                        <p className="text-[10px] text-terracotta font-medium">Estoque máximo atingido</p>
+                      )}
                       <span className="w-6 text-center text-xs font-medium">{item.quantity}</span>
                       <button
                         type="button"

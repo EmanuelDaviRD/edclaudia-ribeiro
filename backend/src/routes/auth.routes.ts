@@ -32,7 +32,10 @@ const loginSchema = z.object({
 });
 
 const addressSchema = z.object({
-  cep: z.string().min(8, 'CEP inválido.'),
+  cep: z
+    .string()
+    .regex(/^\d{8}$/, 'CEP deve conter exatamente 8 dígitos numéricos.')
+    .transform((val) => val.replace(/\D/g, '')),
   street: z.string().min(2, 'Informe a rua.'),
   number: z.string().min(1, 'Informe o número.'),
   complement: z.string().optional(),
@@ -172,6 +175,25 @@ router.post('/addresses', requireAuth, async (req, res, next) => {
       },
     });
     res.status(201).json(address);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/addresses/:id', requireAuth, async (req, res, next) => {
+  try {
+    const address = await prisma.address.findFirst({
+      where: { id: String(req.params.id), userId: req.user!.userId },
+    });
+    if (!address) {
+      throw new AppError('Endereço não encontrado ou não pertence a esta conta.', 404);
+    }
+
+    await prisma.address.delete({
+      where: { id: String(req.params.id) },
+    });
+
+    res.status(204).send();
   } catch (err) {
     next(err);
   }

@@ -8,21 +8,24 @@ import {
   LogOut,
   Package,
   Shirt,
+  Users,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { AdminCategoriesLookbooksTab } from '../components/admin/AdminCategoriesLookbooksTab';
+import { AdminCustomersTab } from '../components/admin/AdminCustomersTab';
 import { AdminDashboardTab } from '../components/admin/AdminDashboardTab';
 import { AdminOrdersTab } from '../components/admin/AdminOrdersTab';
 import { AdminProductsTab } from '../components/admin/AdminProductsTab';
 import { useAuth } from '../contexts/AuthContext';
 
-type AdminTab = 'dashboard' | 'products' | 'catalog' | 'orders';
+type AdminTab = 'dashboard' | 'products' | 'catalog' | 'orders' | 'customers';
 
 const TABS: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'products', label: 'Produtos & Variantes', icon: Shirt },
   { id: 'catalog', label: 'Categorias, Marcas & Ritual', icon: FolderKanban },
   { id: 'orders', label: 'Pedidos', icon: Package },
+  { id: 'customers', label: 'Clientes', icon: Users },
 ];
 
 export const AdminPage: React.FC = () => {
@@ -136,6 +139,7 @@ export const AdminPage: React.FC = () => {
         {activeTab === 'products' && <AdminProductsTab />}
         {activeTab === 'catalog' && <AdminCategoriesLookbooksTab />}
         {activeTab === 'orders' && <AdminOrdersTab />}
+        {activeTab === 'customers' && <AdminCustomersTab />}
       </main>
     </div>
   );

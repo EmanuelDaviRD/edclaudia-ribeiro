@@ -34,10 +34,35 @@ export const AccountPage: React.FC = () => {
     city: '',
     state: 'SP',
   });
+  const [addrError, setAddrError] = useState('');
 
   const [orderSuccess, setOrderSuccess] = useState('');
   const [orderError, setOrderError] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
+
+  const formatCep = (value: string): string => {
+    const digits = value.replace(/\D/g, '');
+    if (digits.length <= 5) return digits;
+    return `${digits.slice(0, 5)}-${digits.slice(5, 8)}`;
+  };
+
+  const isValidCep = (value: string): boolean => {
+    const digits = value.replace(/\D/g, '');
+    return digits.length === 8;
+  };
+
+  const handleDeleteAddress = async (id: string) => {
+    if (!window.confirm('Tem certeza que deseja excluir este endereço?')) return;
+    try {
+      await api.deleteAddress(id);
+      setAddresses((prev) => prev.filter((a) => a.id !== id));
+      if (selectedAddressId === id) {
+        setSelectedAddressId('');
+      }
+    } catch (err) {
+      setOrderError(err instanceof Error ? err.message : 'Erro ao excluir endereço.');
+    }
+  };
 
   const loadData = async () => {
     try {
@@ -72,6 +97,11 @@ export const AccountPage: React.FC = () => {
 
   const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAddrError('');
+    if (!isValidCep(addrForm.cep)) {
+      setAddrError('Informe um CEP válido com 8 dígitos.');
+      return;
+    }
     try {
       const created = await api.createAddress(addrForm);
       setAddresses((prev) => [...prev, created]);
@@ -106,6 +136,16 @@ export const AccountPage: React.FC = () => {
         couponCode: coupon?.code || null,
         items: items.map((i) => ({ productVariantId: i.variantId, quantity: i.quantity })),
       });
+
+      if (res.payment?.initPoint) {
+        window.location.href = res.payment.initPoint;
+        return;
+      }
+      if (res.payment?.sandboxInitPoint) {
+        window.location.href = res.payment.sandboxInitPoint;
+        return;
+      }
+
       setOrderSuccess(`Pedido #${res.order.id.slice(-8).toUpperCase()} criado com sucesso!`);
       clearCart();
       await loadData();
@@ -181,24 +221,41 @@ export const AccountPage: React.FC = () => {
               {addresses.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {addresses.map((addr) => (
-                    <button
+                    <div
                       key={addr.id}
-                      type="button"
-                      onClick={() => setSelectedAddressId(addr.id)}
-                      className={`text-left p-4 rounded-2xl border text-xs transition-all ${
+                      className={`p-4 rounded-2xl border text-xs transition-all ${
                         selectedAddressId === addr.id
                           ? 'border-burgundy bg-sand/60 ring-1 ring-burgundy'
                           : 'border-sand-deep hover:border-terracotta'
                       }`}
                     >
-                      <p className="font-semibold text-burgundy">
-                        {addr.street}, {addr.number}
-                      </p>
-                      <p className="text-muted mt-0.5">
-                        {addr.neighborhood} · {addr.city}/{addr.state}
-                      </p>
-                      <p className="text-muted">CEP {addr.cep}</p>
-                    </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAddressId(addr.id)}
+                          className="flex-1 text-left hover:underline"
+                        >
+                          <p className="font-semibold text-burgundy">
+                            {addr.street}, {addr.number}
+                          </p>
+                          <p className="text-muted mt-0.5">
+                            {addr.neighborhood} · {addr.city}/{addr.state}
+                          </p>
+                          <p className="text-muted">CEP {addr.cep}</p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteAddress(addr.id);
+                          }}
+                          className="p-1 text-muted hover:text-terracotta transition-colors"
+                          aria-label="Excluir endereço"
+                        >
+                          <span className="text-[10px]">×</span>
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}
@@ -207,11 +264,17 @@ export const AccountPage: React.FC = () => {
                 <form onSubmit={handleSaveAddress} className="grid grid-cols-2 gap-3 pt-2">
                   <input
                     required
+                    inputMode="numeric"
+                    maxLength={9}
                     placeholder="CEP"
                     value={addrForm.cep}
-                    onChange={(e) => setAddrForm({ ...addrForm, cep: e.target.value })}
-                    className="px-4 py-2.5 rounded-full bg-silk border border-sand-deep text-xs"
+                    onChange={(e) => {
+                      setAddrForm({ ...addrForm, cep: formatCep(e.target.value) });
+                      setAddrError('');
+                    }}
+                    className={`px-4 py-2.5 rounded-full bg-silk border text-xs ${addrError ? 'border-terracotta' : 'border-sand-deep'}`}
                   />
+                  {addrError && <p className="col-span-2 text-[10px] text-terracotta mt-0.5">{addrError}</p>}
                   <input
                     required
                     placeholder="Rua"

@@ -271,6 +271,9 @@ export const ProductDetailPage: React.FC = () => {
                 <Minus className="w-3.5 h-3.5" />
               </button>
               <span className="w-8 text-center text-sm font-medium">{quantity}</span>
+              {quantity >= (selectedVariant?.stockQuantity || 1) && selectedVariant?.stockQuantity > 0 && (
+                <p className="text-[10px] text-terracotta font-medium">Estoque máximo atingido</p>
+              )}
               <button
                 type="button"
                 disabled={outOfStock || quantity >= (selectedVariant?.stockQuantity || 1)}

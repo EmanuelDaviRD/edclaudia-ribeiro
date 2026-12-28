@@ -229,6 +229,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  deleteAddress: (id: string) =>
+    request<void>(`/auth/addresses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   // Orders & Coupons
   validateCoupon: (code: string) =>
@@ -242,7 +246,17 @@ export const api = {
     couponCode?: string | null;
     items: Array<{ productVariantId: string; quantity: number }>;
   }) =>
-    request<{ order: Order; payment: { qrCode?: string; qrCodeBase64?: string; ticketUrl?: string } | null }>(
+    request<{
+      order: Order;
+      payment: {
+        qrCode?: string;
+        qrCodeBase64?: string;
+        ticketUrl?: string;
+        initPoint?: string;
+        sandboxInitPoint?: string;
+        preferenceId?: string;
+      } | null;
+    }>(
       '/orders',
       {
         method: 'POST',
@@ -253,9 +267,27 @@ export const api = {
   getAdminSummary: () => request<AdminSummary>('/orders/admin/summary'),
   getAllOrders: (status?: OrderStatus | '') =>
     request<Order[]>(`/orders${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+
+  // Admin: Customers
+  getAdminCustomers: () =>
+    request<Array<{
+      id: string;
+      name: string;
+      email: string;
+      phone: string | null;
+      role: string;
+      createdAt: string;
+      orderCount: number;
+    }>>('/users'),
+  getAdminCustomerById: (id: string) =>
+    request(`/users/${encodeURIComponent(id)}`),
   updateOrderStatus: (id: string, payload: { status?: OrderStatus; trackingCode?: string | null }) =>
     request<Order>(`/orders/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  deleteOrder: (id: string) =>
+    request<void>(`/orders/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, MapPin, Package, RefreshCw, Truck } from 'lucide-react';
+import { Check, MapPin, Package, RefreshCw, Trash2, Truck } from 'lucide-react';
 import { api } from '../../services/api';
 import { Order, OrderStatus } from '../../types';
 import { formatBRL, formatDateBR } from '../../utils/format';
@@ -22,6 +22,7 @@ export const AdminOrdersTab: React.FC = () => {
   const [drafts, setDrafts] = useState<Record<string, { status: OrderStatus; trackingCode: string }>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadOrders = async (status: OrderStatus | '' = filterStatus) => {
     setLoading(true);
@@ -65,6 +66,22 @@ export const AdminOrdersTab: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Erro ao atualizar pedido.');
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    const order = orders.find((o) => o.id === orderId);
+    if (!order || order.status !== 'CANCELED') return;
+    if (!window.confirm('Tem certeza que deseja excluir este pedido cancelado? Esta ação não pode ser desfeita.')) return;
+    setDeletingId(orderId);
+    setError('');
+    try {
+      await api.deleteOrder(orderId);
+      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao excluir pedido.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -229,22 +246,42 @@ export const AdminOrdersTab: React.FC = () => {
                     />
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={savingId === order.id}
-                    onClick={() => handleSave(order.id)}
-                    className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-burgundy text-silk hover:bg-terracotta text-[11px] font-semibold uppercase tracking-[0.14em] transition-colors disabled:opacity-60 shrink-0"
-                  >
-                    {savedId === order.id ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" /> Salvo
-                      </>
-                    ) : savingId === order.id ? (
-                      'Salvando...'
-                    ) : (
-                      'Salvar alteração'
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingId === order.id}
+                      onClick={() => handleSave(order.id)}
+                      className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-burgundy text-silk hover:bg-terracotta text-[11px] font-semibold uppercase tracking-[0.14em] transition-colors disabled:opacity-60 shrink-0"
+                    >
+                      {savedId === order.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" /> Salvo
+                        </>
+                      ) : savingId === order.id ? (
+                        'Salvando...'
+                      ) : (
+                        'Salvar alteração'
+                      )}
+                    </button>
+
+                    {order.status === 'CANCELED' && (
+                      <button
+                        type="button"
+                        disabled={deletingId === order.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteOrder(order.id);
+                        }}
+                        className="inline-flex items-center gap-1 px-4 py-2 rounded-full border border-terracotta text-terracotta hover:bg-terracotta hover:text-silk text-[11px] font-semibold uppercase tracking-[0.14em] transition-colors disabled:opacity-60 shrink-0"
+                      >
+                        {deletingId === order.id ? 'Excluindo...' : (
+                          <>
+                            <Trash2 className="w-3 h-3" /> Excluir
+                          </>
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </div>
                 </div>
               </div>
             );
