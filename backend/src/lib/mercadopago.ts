@@ -33,6 +33,8 @@ export interface CreateCheckoutPreferenceInput {
     quantity: number;
     unit_price: number;
   }>;
+  shippingAmount?: number;
+  discountAmount?: number;
 }
 
 export interface CheckoutPreferenceResult {
@@ -56,15 +58,41 @@ export async function createCheckoutPreference(
   const lastName = nameParts.slice(1).join(' ') || firstName;
 
   const preference = new Preference(client);
+
+  // Calcula subtotal dos produtos para distribuir o desconto proporcionalmente
+  const itemSubtotals = input.items.map(
+    (item) => Number(item.unit_price) * item.quantity
+  );
+  const itemsSubtotal = itemSubtotals.reduce((a, b) => a + b, 0);
+
+  const preferenceItems = input.items.map((item, index) => {
+    const itemSubtotal = itemSubtotals[index];
+    let unitPrice = Number(item.unit_price);
+
+    if ((input.discountAmount || 0) > 0 && itemsSubtotal > 0) {
+      // Aplica desconto proporcional ao preço unitário do item
+      const proportionalDiscount =
+        (Number(input.discountAmount) * itemSubtotal) / itemsSubtotal;
+      unitPrice = Math.max(0, Number(item.unit_price) - proportionalDiscount / item.quantity);
+    }
+
+    return {
+      id: item.id,
+      title: item.title,
+      quantity: item.quantity,
+      unit_price: Number(unitPrice.toFixed(2)),
+      currency_id: 'BRL',
+    };
+  });
+
   const result = await preference.create({
     body: {
-      items: input.items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        quantity: item.quantity,
-        unit_price: item.unit_price,
-        currency_id: 'BRL',
-      })),
+      items: preferenceItems,
+      ...(((input.shippingAmount || 0) > 0) && {
+        shipments: {
+          cost: Number(input.shippingAmount!.toFixed(2)),
+        },
+      }),
       payer: {
         name: firstName,
         surname: lastName,

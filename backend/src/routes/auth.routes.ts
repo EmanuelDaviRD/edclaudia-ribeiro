@@ -189,6 +189,16 @@ router.delete('/addresses/:id', requireAuth, async (req, res, next) => {
       throw new AppError('Endereço não encontrado ou não pertence a esta conta.', 404);
     }
 
+    const linkedOrders = await prisma.order.count({
+      where: { addressId: String(req.params.id) },
+    });
+    if (linkedOrders > 0) {
+      throw new AppError(
+        'Este endereço não pode ser excluído porque já está vinculado a um pedido.',
+        409
+      );
+    }
+
     await prisma.address.delete({
       where: { id: String(req.params.id) },
     });

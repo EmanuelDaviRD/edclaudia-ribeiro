@@ -233,7 +233,10 @@ router.post('/', requireAuth, async (req, res, next) => {
           };
         }
       } catch (mpError) {
-        console.warn('[Mercado Pago] Falha ao gerar cobrança Pix:', mpError);
+        console.error(
+          '[Mercado Pago] Falha ao gerar cobrança Pix:',
+          mpError instanceof Error ? mpError.stack ?? mpError.message : String(mpError)
+        );
       }
     } else if (data.paymentMethod === 'CREDIT_CARD' || data.paymentMethod === 'DEBIT_CARD') {
       try {
@@ -248,6 +251,8 @@ router.post('/', requireAuth, async (req, res, next) => {
             quantity: item.quantity,
             unit_price: Number(item.unitPrice),
           })),
+          shippingAmount: Number(order.shippingCost),
+          discountAmount: Number(order.discountAmount),
         });
 
         if (preference?.id) {
@@ -264,7 +269,10 @@ router.post('/', requireAuth, async (req, res, next) => {
           };
         }
       } catch (mpError) {
-        console.warn('[Mercado Pago] Falha ao gerar preferência de checkout:', mpError);
+        console.error(
+          '[Mercado Pago] Falha ao gerar preferência de checkout:',
+          mpError instanceof Error ? mpError.stack ?? mpError.message : String(mpError)
+        );
       }
     }
 
@@ -371,6 +379,15 @@ router.patch('/:id/status', requireAuth, requireAdmin, async (req, res, next) =>
   try {
     const data = updateStatusSchema.parse(req.body);
 
+    const existingOrder = await prisma.order.findUnique({
+      where: { id: String(req.params.id) },
+      include: { items: true },
+    });
+
+    if (!existingOrder) {
+      throw new AppError('Pedido não encontrado.', 404);
+    }
+
     const order = await prisma.order.update({
       where: { id: String(req.params.id) },
       data: {
@@ -379,6 +396,24 @@ router.patch('/:id/status', requireAuth, requireAdmin, async (req, res, next) =>
       },
       include: orderInclude,
     });
+
+    // Restaura o estoque quando o pedido passa para CANCELED a partir de PENDING ou PAID
+    if (
+      data.status === OrderStatus.CANCELED &&
+      existingOrder.status !== OrderStatus.CANCELED &&
+      existingOrder.status !== OrderStatus.DELIVERED
+    ) {
+      await prisma.$transaction(async (tx) => {
+        for (const item of existingOrder.items) {
+          await tx.productVariant.update({
+            where: { id: item.productVariantId },
+            data: {
+              stockQuantity: { increment: item.quantity },
+            },
+          });
+        }
+      });
+    }
 
     res.json(order);
   } catch (err) {
