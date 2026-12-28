@@ -54,6 +54,6 @@ export function errorHandler(
     }
   }
 
-  console.error('[Luna Store API Error]:', err);
+  console.error('[Edclaudia Ribeiro API Error]:', err);
   res.status(500).json({ error: 'Erro interno do servidor.' });
 }

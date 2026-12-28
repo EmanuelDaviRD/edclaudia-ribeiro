@@ -205,7 +205,7 @@ router.post('/', requireAuth, async (req, res, next) => {
         const mpPayment = await createPixPayment({
           orderId: order.id,
           amount: Number(order.total),
-          description: `LS - Luna Store | Pedido #${order.id.slice(-8).toUpperCase()}`,
+          description: `Edclaudia Ribeiro | Pedido #${order.id.slice(-8).toUpperCase()}`,
           payerEmail: order.user.email,
           payerName: order.user.name,
           payerCpf: order.user.cpf,

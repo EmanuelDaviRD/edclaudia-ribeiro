@@ -7,7 +7,7 @@ export const env = {
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
   nodeEnv: process.env.NODE_ENV || 'development',
   databaseUrl: process.env.DATABASE_URL || '',
-  jwtSecret: process.env.JWT_SECRET || 'luna-store-dev-secret-change-in-production',
+  jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   mpAccessToken: process.env.MP_ACCESS_TOKEN || '',
   mpWebhookSecret: process.env.MP_WEBHOOK_SECRET || '',

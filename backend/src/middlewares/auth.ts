@@ -18,7 +18,11 @@ declare global {
 }
 
 export function signToken(payload: AuthPayload): string {
-  return jwt.sign(payload, env.jwtSecret, {
+  const secret = env.jwtSecret;
+  if (!secret) {
+    throw new Error('JWT_SECRET não configurado. Defina a variável de ambiente JWT_SECRET.');
+  }
+  return jwt.sign(payload, secret, {
     expiresIn: env.jwtExpiresIn as jwt.SignOptions['expiresIn'],
   });
 }
@@ -37,7 +41,11 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   }
 
   try {
-    const decoded = jwt.verify(token, env.jwtSecret) as AuthPayload;
+    const secret = env.jwtSecret;
+    if (!secret) {
+      throw new Error('JWT_SECRET não configurado. Defina a variável de ambiente JWT_SECRET.');
+    }
+    const decoded = jwt.verify(token, secret) as AuthPayload;
     req.user = decoded;
     next();
   } catch {
