@@ -1,0 +1,170 @@
+import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import { Role } from '@prisma/client';
+import { prisma } from '../lib/prisma';
+import { requireAuth, signToken } from '../middlewares/auth';
+import { AppError } from '../middlewares/errorHandler';
+
+const router = Router();
+
+const registerSchema = z.object({
+  name: z.string().min(2, 'Nome deve ter pelo menos 2 caracteres.'),
+  email: z.string().email('E-mail inválido.'),
+  password: z.string().min(6, 'A senha deve ter pelo menos 6 caracteres.'),
+  cpf: z.string().optional(),
+  phone: z.string().optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().email('E-mail inválido.'),
+  password: z.string().min(1, 'Informe sua senha.'),
+});
+
+const addressSchema = z.object({
+  cep: z.string().min(8, 'CEP inválido.'),
+  street: z.string().min(2, 'Informe a rua.'),
+  number: z.string().min(1, 'Informe o número.'),
+  complement: z.string().optional(),
+  neighborhood: z.string().min(2, 'Informe o bairro.'),
+  city: z.string().min(2, 'Informe a cidade.'),
+  state: z.string().length(2, 'UF deve ter 2 letras.'),
+});
+
+const publicUserSelect = {
+  id: true,
+  name: true,
+  email: true,
+  role: true,
+  cpf: true,
+  phone: true,
+  createdAt: true,
+};
+
+router.post('/register', async (req, res, next) => {
+  try {
+    const data = registerSchema.parse(req.body);
+    const email = data.email.toLowerCase().trim();
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new AppError('Já existe uma conta cadastrada com este e-mail.', 409);
+    }
+
+    const passwordHash = await bcrypt.hash(data.password, 10);
+
+    const user = await prisma.user.create({
+      data: {
+        name: data.name.trim(),
+        email,
+        passwordHash,
+        role: Role.CUSTOMER,
+        cpf: data.cpf?.trim() || null,
+        phone: data.phone?.trim() || null,
+      },
+      select: publicUserSelect,
+    });
+
+    const token = signToken({
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+    });
+
+    res.status(201).json({ token, user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/login', async (req, res, next) => {
+  try {
+    const data = loginSchema.parse(req.body);
+    const email = data.email.toLowerCase().trim();
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      throw new AppError('E-mail ou senha inválidos.', 401);
+    }
+
+    const passwordMatch = await bcrypt.compare(data.password, user.passwordHash);
+    if (!passwordMatch) {
+      throw new AppError('E-mail ou senha inválidos.', 401);
+    }
+
+    const token = signToken({
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+    });
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        cpf: user.cpf,
+        phone: user.phone,
+        createdAt: user.createdAt,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: {
+        ...publicUserSelect,
+        addresses: true,
+      },
+    });
+
+    if (!user) {
+      throw new AppError('Usuário não encontrado.', 404);
+    }
+
+    res.json(user);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/addresses', requireAuth, async (req, res, next) => {
+  try {
+    const addresses = await prisma.address.findMany({
+      where: { userId: req.user!.userId },
+    });
+    res.json(addresses);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/addresses', requireAuth, async (req, res, next) => {
+  try {
+    const data = addressSchema.parse(req.body);
+    const address = await prisma.address.create({
+      data: {
+        userId: req.user!.userId,
+        cep: data.cep.replace(/\D/g, ''),
+        street: data.street.trim(),
+        number: data.number.trim(),
+        complement: data.complement?.trim() || null,
+        neighborhood: data.neighborhood.trim(),
+        city: data.city.trim(),
+        state: data.state.toUpperCase(),
+      },
+    });
+    res.status(201).json(address);
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;
