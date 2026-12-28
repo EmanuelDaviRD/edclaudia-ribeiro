@@ -13,7 +13,17 @@ const registerSchema = z.object({
   email: z.string().email('E-mail inválido.'),
   password: z.string().min(6, 'A senha deve ter pelo menos 6 caracteres.'),
   cpf: z.string().optional(),
-  phone: z.string().optional(),
+  phone: z
+    .string()
+    .optional()
+    .refine(
+      (val) => {
+        if (!val) return true; // opcional: vazio é permitido
+        const digits = val.replace(/\D/g, '');
+        return digits.length === 10 || digits.length === 11;
+      },
+      { message: 'Telefone deve conter 10 ou 11 dígitos numéricos.' }
+    ),
 });
 
 const loginSchema = z.object({
