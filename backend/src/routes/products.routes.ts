@@ -26,7 +26,7 @@ const variantSchema = z.object({
   stockQuantity: z.number().int().min(0).default(0),
 });
 
-const createProductSchema = z.object({
+const productBaseSchema = z.object({
   name: z.string().min(2, 'Nome do produto é obrigatório.'),
   slug: z.string().min(2).regex(/^[a-z0-9-]+$/, 'Slug deve conter apenas letras minúsculas, números e hífens.').optional(),
   description: z.string().min(5, 'Descrição é obrigatória.'),
@@ -44,8 +44,9 @@ const createProductSchema = z.object({
   active: z.boolean().optional().default(true),
   images: z.array(imageSchema).optional().default([]),
   variants: z.array(variantSchema).optional().default([]),
-})
-.refine(
+});
+
+const createProductSchema = productBaseSchema.refine(
   (data) => data.promoPrice === null || data.promoPrice === undefined || data.promoPrice < data.basePrice,
   {
     message: 'Preço promocional deve ser menor que o preço base.',
@@ -53,7 +54,7 @@ const createProductSchema = z.object({
   }
 );
 
-const updateProductSchema = createProductSchema.partial();
+const updateProductSchema = productBaseSchema.partial();
 
 router.get('/', async (req, res, next) => {
   try {
