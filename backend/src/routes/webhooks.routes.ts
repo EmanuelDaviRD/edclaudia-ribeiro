@@ -7,7 +7,7 @@ import { env } from '../config/env';
 
 const router = Router();
 
-// O raw body já foi capturado pelo middleware global em server.ts (antes do express.json()).
+// O raw body é capturado pelo verify do express.json() em server.ts durante o parsing.
 // Este middleware apenas garante que rawBody esteja disponível e chama next().
 function captureRawBody(_req: Request, _res: Response, next: NextFunction): void {
   next();

@@ -30,19 +30,17 @@ app.use(
     credentials: true,
   })
 );
-// Captura o raw body de todas as requisições ANTES do express.json(),
-// para que rotas como webhooks possam validar assinaturas HMAC sobre o corpo original.
-app.use((req, res, next) => {
-  const chunks: Buffer[] = [];
-  req.on('data', (chunk: Buffer) => chunks.push(chunk));
-  req.on('end', () => {
-    (req as unknown as Request & { rawBody?: string }).rawBody = Buffer.concat(chunks).toString('utf8');
-    next();
-  });
-  req.on('error', next);
-});
-
-app.use(express.json({ limit: '5mb' }));
+// express.json() com verify captura o raw body durante o parsing, de modo que
+// req.body é populado normalmente (consertando POST/PUT/PATCH com corpo JSON)
+// e rawBody permanece disponível para validação HMAC do webhook do Mercado Pago.
+app.use(
+  express.json({
+    limit: '5mb',
+    verify: (_req, _res, buf) => {
+      (_req as { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  })
+);
 
 const authLimiter = rateLimit({
   windowMs: 60 * 1000,
