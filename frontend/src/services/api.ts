@@ -225,6 +225,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getMe: () => request<User>('/auth/me'),
+  logout: () =>
+    request<void>('/auth/logout', {
+      method: 'POST',
+    }),
   getAddresses: () => request<Address[]>('/auth/addresses'),
   createAddress: (payload: Omit<Address, 'id' | 'userId'>) =>
     request<Address>('/auth/addresses', {

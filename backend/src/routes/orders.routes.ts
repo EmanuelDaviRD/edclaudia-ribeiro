@@ -6,6 +6,7 @@ import {
   createPixPayment,
   createCheckoutPreference,
   fetchMercadoPagoPayment,
+  MercadoPagoPayment,
 } from '../lib/mercadopago';
 import { prisma } from '../lib/prisma';
 import { requireAdmin, requireAuth } from '../middlewares/auth';
@@ -214,7 +215,14 @@ router.post('/', requireAuth, async (req, res, next) => {
       preferenceId?: string;
     } | null = null;
 
-    const notificationUrl = req.protocol + '://' + req.get('host');
+    // Prioriza BACKEND_URL (obrigatório em produção) e garante https:// atrás de proxy TLS.
+    let notificationUrl = env.backendUrl || '';
+    if (!notificationUrl) {
+      notificationUrl = req.protocol + '://' + req.get('host');
+    }
+    if (env.nodeEnv === 'production' && notificationUrl.startsWith('http://')) {
+      notificationUrl = notificationUrl.replace('http://', 'https://');
+    }
 
     if (!env.mpAccessToken) {
       console.warn(
@@ -475,6 +483,15 @@ router.get('/:id', requireAuth, async (req, res, next) => {
   }
 });
 
+// Máquina de estados permitida para transições de OrderStatus.
+const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  [OrderStatus.PENDING]: [OrderStatus.PAID, OrderStatus.CANCELED],
+  [OrderStatus.PAID]: [OrderStatus.SHIPPED, OrderStatus.CANCELED],
+  [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED],
+  [OrderStatus.DELIVERED]: [],
+  [OrderStatus.CANCELED]: [],
+};
+
 router.patch('/:id/status', requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const data = updateStatusSchema.parse(req.body);
@@ -486,6 +503,18 @@ router.patch('/:id/status', requireAuth, requireAdmin, async (req, res, next) =>
 
     if (!existingOrder) {
       throw new AppError('Pedido não encontrado.', 404);
+    }
+
+    // Valida transição de estado.
+    if (
+      data.status !== undefined &&
+      data.status !== existingOrder.status &&
+      !ALLOWED_TRANSITIONS[existingOrder.status].includes(data.status)
+    ) {
+      throw new AppError(
+        `Transição inválida: ${existingOrder.status} → ${data.status}.`,
+        400
+      );
     }
 
     const order = await prisma.order.update({
@@ -583,21 +612,6 @@ router.post('/:id/sync-payment', requireAuth, async (req, res, next) => {
       ...(req.query.paymentId ? { paymentId: req.query.paymentId } : {}),
     });
     const paymentId = syncData.paymentId ?? undefined;
-
-    interface MercadoPagoPayment {
-      id?: string | number;
-      status?: string;
-      transaction_amount?: number;
-      currency_id?: string;
-      external_reference?: string;
-      point_of_interaction?: {
-        transaction_data?: {
-          qr_code?: string;
-          qr_code_base64?: string;
-          ticket_url?: string;
-        };
-      };
-    }
 
     let mpPayment: MercadoPagoPayment | null = null;
 

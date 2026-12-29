@@ -209,7 +209,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
 });
 
 /**
- * Invalida o JWT atual adicionando seu JTI ao blocklist.
+ * Invalida o JWT atual adicionando seu JTI ao blocklist persistido.
  * Após o logout, o cliente deve descartar o token; requisições com esse
  * token recebem 401 mesmo antes do vencimento natural.
  */
@@ -221,9 +221,10 @@ router.post('/logout', requireAuth, async (req, res, next) => {
       return;
     }
     const token = authHeader.slice(7).trim();
-    const decoded = jwt.decode(token) as { jti?: string } | null;
+    const decoded = jwt.decode(token) as { jti?: string; exp?: number } | null;
     if (decoded?.jti) {
-      revokeJti(decoded.jti);
+      const expiresAt = decoded.exp ? new Date(decoded.exp * 1000) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      await revokeJti(decoded.jti, expiresAt);
     }
     res.status(204).send();
   } catch (err) {

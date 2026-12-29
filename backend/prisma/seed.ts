@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import {
   PrismaClient,
   Role,
@@ -8,11 +9,31 @@ import {
 
 const prisma = new PrismaClient();
 
+function generateSecurePassword(): string {
+  return randomBytes(24).toString('base64url');
+}
+
 async function main() {
   console.log('Iniciando seed da Edclaudia Ribeiro...');
 
+  // Bloqueia execução acidental em produção sem senha explícita.
+  if (process.env.NODE_ENV === 'production' && !process.env.SEED_ADMIN_PASSWORD) {
+    throw new Error(
+      'SEED_ADMIN_PASSWORD é obrigatório em produção. Defina a variável antes de rodar o seed.'
+    );
+  }
+
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD || generateSecurePassword();
+  const adminPasswordHash = await bcrypt.hash(adminPassword, 10);
+
+  if (!process.env.SEED_ADMIN_PASSWORD) {
+    console.warn(
+      `[SEED] Senha do admin gerada automaticamente: ${adminPassword} ` +
+      `(guarde este valor; não será exibido novamente)`
+    );
+  }
+
   // 1. Admin padrão
-  const adminPasswordHash = await bcrypt.hash('123456', 10);
   await prisma.user.upsert({
     where: { email: 'admin@edclaudiaribeiro.com.br' },
     update: {

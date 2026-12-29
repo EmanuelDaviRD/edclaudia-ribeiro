@@ -187,6 +187,16 @@ model Coupon {
   orders Order[]
 }
 
+model RevokedToken {
+  id        String   @id @default(cuid())
+  jti       String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([jti])
+  @@index([expiresAt])
+}
+
 model Order {
   id                String      @id @default(cuid())
   userId            String

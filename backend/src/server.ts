@@ -22,7 +22,25 @@ app.disable('x-powered-by');
 // Desabilita ETag para evitar respostas 304 (Not Modified) em dados dinâmicos.
 app.set('etag', false);
 
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginEmbedderPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        connectSrc: ["'self'", env.frontendUrl || ''],
+        imgSrc: ["'self'", 'data:', 'https:'],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+      },
+    },
+    hsts: {
+      maxAge: 31536000, // 1 ano
+      includeSubDomains: true,
+      preload: true,
+    },
+  })
+);
 
 app.use(
   cors({

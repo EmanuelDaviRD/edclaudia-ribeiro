@@ -57,9 +57,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
-  const logout = useCallback(() => {
-    setStoredToken(null);
-    setUser(null);
+  const logout = useCallback(async () => {
+    // Tenta invalidar o token no servidor (revoga o JTI no blocklist).
+    try {
+      await api.logout();
+    } catch {
+      // Mesmo que a requisição falhe (rede, servidor, etc.), limpa o estado local
+      // para que o usuário não fique travado na interface.
+    } finally {
+      setStoredToken(null);
+      setUser(null);
+    }
   }, []);
 
   return (

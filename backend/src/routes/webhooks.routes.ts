@@ -40,6 +40,15 @@ function verifyMercadoPagoSignature(req: Request): { valid: boolean; reason?: st
     return { valid: false, reason: 'Formato de assinatura inválido.' };
   }
 
+  // Valida frescor do timestamp (replay attack): janela de 5 minutos.
+  // O Mercado Pago envia `t` em milissegundos; aceita também segundos para robustez.
+  const tsNum = Number(timestamp);
+  const tsMs = Number.isFinite(tsNum) && tsNum > 1e12 ? tsNum : tsNum * 1000;
+  const nowMs = Date.now();
+  if (Math.abs(nowMs - tsMs) > 5 * 60 * 1000) {
+    return { valid: false, reason: 'Timestamp do webhook fora da janela de 5 minutos.' };
+  }
+
   const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
   const payload = `${timestamp}.${rawBody}`;
   const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');

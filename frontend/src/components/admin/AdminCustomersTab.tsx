@@ -444,7 +444,7 @@ export const AdminCustomersTab: React.FC = () => {
                             Total: {formatBRL(Number(order.total))}
                           </p>
                           <div className="mt-2 space-y-1">
-                            {order.items.map((item: any) => (
+                            {order.items.map((item) => (
                               <div
                                 key={item.id}
                                 className="flex items-center gap-2 text-xs bg-silk px-3 py-1.5 rounded-xl border border-sand"

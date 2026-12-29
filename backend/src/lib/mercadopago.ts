@@ -23,6 +23,22 @@ export async function fetchMercadoPagoPayment(paymentId: string) {
   return payment.get({ id: paymentId });
 }
 
+export interface MercadoPagoPayment {
+  id?: string | number;
+  status?: string;
+  transaction_amount?: number;
+  currency_id?: string;
+  external_reference?: string;
+  payment_method_id?: string;
+  point_of_interaction?: {
+    transaction_data?: {
+      qr_code?: string;
+      qr_code_base64?: string;
+      ticket_url?: string;
+    };
+  };
+}
+
 export interface CreateCheckoutPreferenceInput {
   orderId: string;
   amount: number;

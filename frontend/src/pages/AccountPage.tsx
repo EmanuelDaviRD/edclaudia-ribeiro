@@ -147,8 +147,62 @@ export const AccountPage: React.FC = () => {
     runSync();
   }, [orders, isAuthenticated, urlPaymentId]);
 
-  // Auto-refresh leve: verifica pedidos PENDING a cada 10s enquanto houver algum na tela.
-  // Para assim que não houver mais PENDING ou quando o componente desmonta.
+  // Auto-refresh com backoff exponencial: verifica pedidos PENDING enquanto houver algum na tela.
+  // Atraso começa em 10s e dobra a cada ciclo sem sucesso (10s → 20s → 40s → 60s → 60s), com teto
+  // de 60s. Para após 30 min sem sucesso ou quando não houver mais PENDING / ao desmontar.
+  const backoffDelayRef = useRef<number>(10_000);
+  const backoffAttemptsRef = useRef(0);
+  const MAX_BACKOFF_DELAY = 60_000;
+  const MAX_BACKOFF_TIME = 30 * 60 * 1000; // 30 min
+  const backoffStartTimeRef = useRef<number>(Date.now());
+
+  const scheduleNextSync = (hasPaid: boolean) => {
+    if (hasPaid) {
+      backoffDelayRef.current = 10_000;
+      backoffAttemptsRef.current = 0;
+      backoffStartTimeRef.current = Date.now();
+    } else {
+      backoffAttemptsRef.current += 1;
+      backoffDelayRef.current = Math.min(
+        backoffDelayRef.current * 2,
+        MAX_BACKOFF_DELAY
+      );
+    }
+  };
+
+  const runSyncCycle = async (paymentId: string | undefined) => {
+    const currentPending = orders.filter((o) => o.status === 'PENDING');
+    if (currentPending.length === 0) return;
+
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+
+    let hasPaid = false;
+
+    await Promise.allSettled(
+      currentPending.map(async (order) => {
+        try {
+          const res = await api.syncPayment(order.id, paymentId);
+          if (res.status === 'PAID') {
+            hasPaid = true;
+            setOrderSuccess('Pagamento confirmado!');
+            setTimeout(() => setOrderSuccess(''), 3000);
+          }
+        } catch {
+          // Silencioso: não propaga erros de background.
+        } finally {
+          syncInFlightRef.current = false;
+        }
+      })
+    );
+
+    scheduleNextSync(hasPaid);
+
+    if (hasPaid) {
+      await loadData();
+    }
+  };
+
   useEffect(() => {
     const hasPending = orders.some((o) => o.status === 'PENDING');
     if (!hasPending) return;
@@ -156,38 +210,30 @@ export const AccountPage: React.FC = () => {
     const paymentId =
       urlPaymentId && /^\d+$/.test(urlPaymentId) ? urlPaymentId : undefined;
 
-    const interval = setInterval(async () => {
-      const currentPending = orders.filter((o) => o.status === 'PENDING');
-      if (currentPending.length === 0) return;
+    // Não inicia se já passou do tempo máximo de backoff.
+    if (Date.now() - backoffStartTimeRef.current > MAX_BACKOFF_TIME) {
+      console.log('[Auto-sync] Tempo máximo de backoff atingido; parando atualizações.');
+      return;
+    }
 
-      if (syncInFlightRef.current) return;
-      syncInFlightRef.current = true;
+    let timeoutId: ReturnType<typeof setTimeout>;
 
-      let hasPaid = false;
+    const loop = async () => {
+      const hasPendingNow = orders.some((o) => o.status === 'PENDING');
+      if (!hasPendingNow) return;
+      if (Date.now() - backoffStartTimeRef.current > MAX_BACKOFF_TIME) return;
 
-      await Promise.allSettled(
-        currentPending.map(async (order) => {
-          try {
-            const res = await api.syncPayment(order.id, paymentId);
-            if (res.status === 'PAID') {
-              hasPaid = true;
-              setOrderSuccess('Pagamento confirmado!');
-              setTimeout(() => setOrderSuccess(''), 3000);
-            }
-          } catch {
-            // Silencioso: não propaga erros de background.
-          } finally {
-            syncInFlightRef.current = false;
-          }
-        })
-      );
+      await runSyncCycle(paymentId);
 
-      if (hasPaid) {
-        await loadData();
-      }
-    }, 10_000);
+      const hasPendingAfter = orders.some((o) => o.status === 'PENDING');
+      if (!hasPendingAfter) return;
 
-    return () => clearInterval(interval);
+      timeoutId = setTimeout(loop, backoffDelayRef.current);
+    };
+
+    loop();
+
+    return () => clearTimeout(timeoutId);
   }, [orders, urlPaymentId]);
 
   if (loading) {

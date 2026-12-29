@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { Role } from '@prisma/client';
 import { env } from '../config/env';
+import { prisma } from '../lib/prisma';
 
 export interface AuthPayload {
   userId: string;
@@ -19,16 +20,27 @@ declare global {
   }
 }
 
-// Blocklist de JTI (identificador único do JWT) revogados.
-// Permite invalidar tokens antes do vencimento (logout, troca de senha, alteração de papel).
-const revokedJti = new Set<string>();
-
-export function isRevokedJti(jti: string | undefined): boolean {
-  return Boolean(jti && revokedJti.has(jti));
+// Blocklist de JTI (identificador único do JWT) revogados, persistido no banco.
+// Permite invalidar tokens antes do vencimento (logout, troca de senha, alteração de papel)
+// e sobrevive a reinícios do servidor (ex.: Render).
+export async function isRevokedJti(jti: string | undefined): Promise<boolean> {
+  if (!jti) return false;
+  const token = await prisma.revokedToken.findUnique({ where: { jti } });
+  if (!token) return false;
+  // Limpa tokens expirados automaticamente.
+  if (token.expiresAt < new Date()) {
+    await prisma.revokedToken.delete({ where: { jti } }).catch(() => {});
+    return false;
+  }
+  return true;
 }
 
-export function revokeJti(jti: string): void {
-  revokedJti.add(jti);
+export async function revokeJti(jti: string, expiresAt: Date): Promise<void> {
+  await prisma.revokedToken.upsert({
+    where: { jti },
+    update: { expiresAt },
+    create: { jti, expiresAt },
+  });
 }
 
 export function signToken(payload: AuthPayload): string {
@@ -45,7 +57,7 @@ export function signToken(payload: AuthPayload): string {
   );
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Token de autenticação não fornecido.' });
@@ -64,7 +76,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
       throw new Error('JWT_SECRET não configurado. Defina a variável de ambiente JWT_SECRET.');
     }
     const decoded = jwt.verify(token, secret) as AuthPayload;
-    if (isRevokedJti(decoded.jti)) {
+    if (await isRevokedJti(decoded.jti)) {
       res.status(401).json({ error: 'Token revogado. Faça login novamente.' });
       return;
     }
