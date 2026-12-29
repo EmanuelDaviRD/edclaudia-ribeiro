@@ -190,9 +190,9 @@ export const AccountPage: React.FC = () => {
   const handleSyncPayment = async (orderId: string) => {
     setSyncingPayment(orderId);
     try {
-      await api.syncPayment(orderId);
+      const res = await api.syncPayment(orderId);
       await loadData();
-      setOrderSuccess('Pagamento sincronizado com sucesso!');
+      setOrderSuccess(res.message || 'Pagamento sincronizado com sucesso!');
       setTimeout(() => setOrderSuccess(''), 3000);
     } catch (err) {
       setOrderError(err instanceof Error ? err.message : 'Erro ao sincronizar pagamento.');

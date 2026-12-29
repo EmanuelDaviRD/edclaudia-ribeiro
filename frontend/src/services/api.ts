@@ -270,6 +270,8 @@ export const api = {
       orderId: string;
       status: string;
       mpStatus: string;
+      message?: string;
+      mpPaymentId?: string;
     }>(`/orders/${encodeURIComponent(id)}/sync-payment`, {
       method: 'POST',
     }),

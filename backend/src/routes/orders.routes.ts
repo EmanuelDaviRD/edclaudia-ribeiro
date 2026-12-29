@@ -534,6 +534,10 @@ router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
 /**
  * Sincroniza o status do pagamento com o Mercado Pago (fallback seguro quando o webhook não chega).
  * Endpoint autenticado: o cliente chama ao retornar para /minha-conta após o checkout.
+ *
+ * Lógica de busca do pagamento:
+ * 1. Se o body/query trouxer um `paymentId` puramente numérico, consulta `payment.get({ id })`.
+ * 2. Caso contrário, busca na API oficial do Mercado Pago por `external_reference` (= id do pedido).
  */
 router.post('/:id/sync-payment', requireAuth, async (req, res, next) => {
   try {
@@ -554,65 +558,87 @@ router.post('/:id/sync-payment', requireAuth, async (req, res, next) => {
       throw new AppError('Sem permissão para sincronizar este pedido.', 403);
     }
 
-    if (!order.externalPaymentId) {
-      throw new AppError('Este pedido não possui pagamento vinculado ao Mercado Pago.', 400);
+    if (!env.mpAccessToken) {
+      throw new AppError('Mercado Pago não configurado no servidor.', 500);
     }
 
-    const mpPayment = await fetchMercadoPagoPayment(String(order.externalPaymentId));
+    const rawPaymentId = req.body?.paymentId ?? req.query.paymentId;
+    const paymentId = rawPaymentId ? String(rawPaymentId) : undefined;
+
+    let mpPayment: any = null;
+
+    // 1. paymentId numérico puro -> consulta direta por ID no Mercado Pago
+    if (paymentId && /^\d+$/.test(paymentId)) {
+      try {
+        mpPayment = await fetchMercadoPagoPayment(paymentId);
+      } catch {
+        mpPayment = null;
+      }
+    }
+
+    // 2. Busca por external_reference (o id do pedido) quando não há paymentId numérico
     if (!mpPayment) {
-      throw new AppError('Não foi possível consultar o pagamento no Mercado Pago.', 502);
+      try {
+        const searchUrl = `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(order.id)}&sort=date_created&criteria=desc`;
+        const searchRes = await fetch(searchUrl, {
+          headers: { Authorization: `Bearer ${env.mpAccessToken}` },
+        });
+        if (searchRes.ok) {
+          const searchData = await searchRes.json();
+          const results = Array.isArray(searchData?.results) ? searchData.results : [];
+          // Prioriza pagamento aprovado; senão fica com o mais recente
+          const approved = results.find((p: any) => p.status === 'approved');
+          mpPayment = approved ?? results[0] ?? null;
+        }
+      } catch {
+        mpPayment = null;
+      }
     }
 
-    const nextStatus = mapMercadoPagoStatus(String(mpPayment.status ?? ''));
-    if (!nextStatus) {
-      res.status(200).json({
-        received: true,
+    if (!mpPayment) {
+      return res.status(200).json({
+        status: 'PENDING',
         orderId: order.id,
-        status: order.status,
-        mpStatus: mpPayment.status,
-        message: 'Status do Mercado Pago não mapeado.',
+        mpStatus: null,
+        message: 'Nenhum pagamento aprovado encontrado para este pedido.',
       });
-      return;
     }
 
-    const externalReference = mpPayment.external_reference || undefined;
-    if (externalReference && externalReference !== order.id && externalReference !== order.externalPaymentId) {
-      throw new AppError('O external_reference do pagamento não confere com este pedido.', 400);
-    }
+    const mpStatus = String(mpPayment.status ?? '');
+    const mpPaymentId = String(mpPayment.id ?? '');
+    const isApproved = mpStatus === 'approved';
 
-    if (order.status !== nextStatus) {
+    if (isApproved && order.status !== OrderStatus.PAID) {
       await prisma.$transaction(async (tx) => {
         await tx.order.update({
           where: { id: order.id },
           data: {
-            status: nextStatus,
-            externalPaymentId: String(order.externalPaymentId),
+            status: OrderStatus.PAID,
+            externalPaymentId: mpPaymentId || order.externalPaymentId,
           },
         });
-
-        if (nextStatus === OrderStatus.CANCELED && order.status === OrderStatus.PENDING) {
-          for (const item of order.items) {
-            await tx.productVariant.update({
-              where: { id: item.productVariantId },
-              data: {
-                stockQuantity: { increment: item.quantity },
-              },
-            });
-          }
-        }
       });
 
       console.log(
-        `[Mercado Pago Sync] Pedido atualizado via sync-payment: orderId=${order.id} | ` +
-        `status=${order.status} → ${nextStatus} | paymentId=${order.externalPaymentId}`
+        `[Mercado Pago Sync] Pedido pago via sync-payment: orderId=${order.id} | paymentId=${mpPaymentId} | external_reference=${order.id}`
       );
+
+      return res.status(200).json({
+        status: 'PAID',
+        orderId: order.id,
+        mpStatus,
+        mpPaymentId,
+        message: 'Pagamento confirmado!',
+      });
     }
 
-    res.status(200).json({
-      received: true,
+    // Pagamento existe mas ainda não está aprovado
+    return res.status(200).json({
+      status: order.status,
       orderId: order.id,
-      status: nextStatus,
-      mpStatus: mpPayment.status,
+      mpStatus,
+      mpPaymentId,
+      message: 'Ainda aguardando pagamento.',
     });
   } catch (err) {
     next(err);
