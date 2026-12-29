@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { OrderStatus, Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../config/env';
-import { createPixPayment, createCheckoutPreference } from '../lib/mercadopago';
+import {
+  createPixPayment,
+  createCheckoutPreference,
+  fetchMercadoPagoPayment,
+  mapMercadoPagoStatus,
+} from '../lib/mercadopago';
 import { prisma } from '../lib/prisma';
 import { requireAdmin, requireAuth } from '../middlewares/auth';
 import { AppError } from '../middlewares/errorHandler';
@@ -198,10 +203,13 @@ router.post('/', requireAuth, async (req, res, next) => {
       qrCode?: string;
       qrCodeBase64?: string;
       ticketUrl?: string;
+      pixCopyPaste?: string;
       initPoint?: string;
       sandboxInitPoint?: string;
       preferenceId?: string;
     } | null = null;
+
+    const notificationUrl = req.protocol + '://' + req.get('host');
 
     if (!env.mpAccessToken) {
       console.warn(
@@ -218,7 +226,12 @@ router.post('/', requireAuth, async (req, res, next) => {
           payerCpf: order.user.cpf,
         });
 
-        if (mpPayment?.id) {
+        const hasQrCode = Boolean(
+          mpPayment?.point_of_interaction?.transaction_data?.qr_code ||
+            mpPayment?.point_of_interaction?.transaction_data?.qr_code_base64
+        );
+
+        if (mpPayment?.id && hasQrCode) {
           await prisma.order.update({
             where: { id: order.id },
             data: { externalPaymentId: String(mpPayment.id) },
@@ -230,13 +243,83 @@ router.post('/', requireAuth, async (req, res, next) => {
             qrCode: mpPayment.point_of_interaction?.transaction_data?.qr_code,
             qrCodeBase64: mpPayment.point_of_interaction?.transaction_data?.qr_code_base64,
             ticketUrl: mpPayment.point_of_interaction?.transaction_data?.ticket_url,
+            pixCopyPaste: mpPayment.point_of_interaction?.transaction_data?.ticket_url,
           };
+        } else {
+          console.warn(
+            '[Mercado Pago] PIX não retornou QR Code válido — fazendo fallback para Checkout Preference.'
+          );
+          const preference = await createCheckoutPreference({
+            orderId: order.id,
+            amount: Number(order.total),
+            payerEmail: order.user.email,
+            payerName: order.user.name,
+            items: order.items.map((item) => ({
+              id: item.productVariantId,
+              title: item.variant.product.name,
+              quantity: item.quantity,
+              unit_price: Number(item.unitPrice),
+            })),
+            shippingAmount: Number(order.shippingCost),
+            discountAmount: Number(order.discountAmount),
+            notificationUrl,
+          });
+
+          if (preference?.id) {
+            await prisma.order.update({
+              where: { id: order.id },
+              data: { externalPaymentId: String(preference.id) },
+            });
+
+            paymentInfo = {
+              externalPaymentId: String(preference.id),
+              initPoint: preference.initPoint,
+              sandboxInitPoint: preference.sandboxInitPoint,
+              preferenceId: String(preference.id),
+            };
+          }
         }
       } catch (mpError) {
         console.error(
-          '[Mercado Pago] Falha ao gerar cobrança Pix:',
+          '[Mercado Pago] Falha ao gerar cobrança Pix — tentando fallback para Checkout Preference:',
           mpError instanceof Error ? mpError.stack ?? mpError.message : String(mpError)
         );
+        try {
+          const preference = await createCheckoutPreference({
+            orderId: order.id,
+            amount: Number(order.total),
+            payerEmail: order.user.email,
+            payerName: order.user.name,
+            items: order.items.map((item) => ({
+              id: item.productVariantId,
+              title: item.variant.product.name,
+              quantity: item.quantity,
+              unit_price: Number(item.unitPrice),
+            })),
+            shippingAmount: Number(order.shippingCost),
+            discountAmount: Number(order.discountAmount),
+            notificationUrl,
+          });
+
+          if (preference?.id) {
+            await prisma.order.update({
+              where: { id: order.id },
+              data: { externalPaymentId: String(preference.id) },
+            });
+
+            paymentInfo = {
+              externalPaymentId: String(preference.id),
+              initPoint: preference.initPoint,
+              sandboxInitPoint: preference.sandboxInitPoint,
+              preferenceId: String(preference.id),
+            };
+          }
+        } catch (fallbackError) {
+          console.error(
+            '[Mercado Pago] Fallback para Checkout Preference também falhou:',
+            fallbackError instanceof Error ? fallbackError.stack ?? fallbackError.message : String(fallbackError)
+          );
+        }
       }
     } else if (data.paymentMethod === 'CREDIT_CARD' || data.paymentMethod === 'DEBIT_CARD') {
       try {
@@ -253,6 +336,7 @@ router.post('/', requireAuth, async (req, res, next) => {
           })),
           shippingAmount: Number(order.shippingCost),
           discountAmount: Number(order.discountAmount),
+          notificationUrl,
         });
 
         if (preference?.id) {
@@ -442,6 +526,94 @@ router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     });
 
     res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Sincroniza o status do pagamento com o Mercado Pago (fallback seguro quando o webhook não chega).
+ * Endpoint autenticado: o cliente chama ao retornar para /minha-conta após o checkout.
+ */
+router.post('/:id/sync-payment', requireAuth, async (req, res, next) => {
+  try {
+    const orderId = String(req.params.id);
+    const userId = req.user!.userId;
+    const userRole = req.user!.role;
+
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      include: { items: true },
+    });
+
+    if (!order) {
+      throw new AppError('Pedido não encontrado.', 404);
+    }
+
+    if (order.userId !== userId && userRole !== Role.ADMIN) {
+      throw new AppError('Sem permissão para sincronizar este pedido.', 403);
+    }
+
+    if (!order.externalPaymentId) {
+      throw new AppError('Este pedido não possui pagamento vinculado ao Mercado Pago.', 400);
+    }
+
+    const mpPayment = await fetchMercadoPagoPayment(String(order.externalPaymentId));
+    if (!mpPayment) {
+      throw new AppError('Não foi possível consultar o pagamento no Mercado Pago.', 502);
+    }
+
+    const nextStatus = mapMercadoPagoStatus(String(mpPayment.status ?? ''));
+    if (!nextStatus) {
+      res.status(200).json({
+        received: true,
+        orderId: order.id,
+        status: order.status,
+        mpStatus: mpPayment.status,
+        message: 'Status do Mercado Pago não mapeado.',
+      });
+      return;
+    }
+
+    const externalReference = mpPayment.external_reference || undefined;
+    if (externalReference && externalReference !== order.id && externalReference !== order.externalPaymentId) {
+      throw new AppError('O external_reference do pagamento não confere com este pedido.', 400);
+    }
+
+    if (order.status !== nextStatus) {
+      await prisma.$transaction(async (tx) => {
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            status: nextStatus,
+            externalPaymentId: String(order.externalPaymentId),
+          },
+        });
+
+        if (nextStatus === OrderStatus.CANCELED && order.status === OrderStatus.PENDING) {
+          for (const item of order.items) {
+            await tx.productVariant.update({
+              where: { id: item.productVariantId },
+              data: {
+                stockQuantity: { increment: item.quantity },
+              },
+            });
+          }
+        }
+      });
+
+      console.log(
+        `[Mercado Pago Sync] Pedido atualizado via sync-payment: orderId=${order.id} | ` +
+        `status=${order.status} → ${nextStatus} | paymentId=${order.externalPaymentId}`
+      );
+    }
+
+    res.status(200).json({
+      received: true,
+      orderId: order.id,
+      status: nextStatus,
+      mpStatus: mpPayment.status,
+    });
   } catch (err) {
     next(err);
   }

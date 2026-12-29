@@ -1,3 +1,4 @@
+import { OrderStatus } from '@prisma/client';
 import { MercadoPagoConfig, Payment, Preference } from 'mercadopago';
 import { env } from '../config/env';
 
@@ -35,6 +36,7 @@ export interface CreateCheckoutPreferenceInput {
   }>;
   shippingAmount?: number;
   discountAmount?: number;
+  notificationUrl?: string;
 }
 
 export interface CheckoutPreferenceResult {
@@ -109,6 +111,7 @@ export async function createCheckoutPreference(
         failure: `${env.frontendUrl}/minha-conta`,
         pending: `${env.frontendUrl}/minha-conta`,
       },
+      ...((input.notificationUrl || env.backendUrl ? { notification_url: `${input.notificationUrl || env.backendUrl}/api/webhooks/mercadopago` } : {})),
       auto_return: 'approved',
     },
   });
@@ -160,4 +163,20 @@ export async function createPixPayment(input: CreatePixPaymentInput) {
       },
     },
   });
+}
+
+export function mapMercadoPagoStatus(mpStatus: string): OrderStatus | null {
+  switch (mpStatus) {
+    case 'approved':
+      return OrderStatus.PAID;
+    case 'rejected':
+    case 'cancelled':
+      return OrderStatus.CANCELED;
+    case 'pending':
+    case 'in_process':
+    case 'in_mediation':
+      return OrderStatus.PENDING;
+    default:
+      return null;
+  }
 }

@@ -252,6 +252,8 @@ export const api = {
         qrCode?: string;
         qrCodeBase64?: string;
         ticketUrl?: string;
+        pixQrCodeBase64?: string;
+        pixCopyPaste?: string;
         initPoint?: string;
         sandboxInitPoint?: string;
         preferenceId?: string;
@@ -263,6 +265,14 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+  syncPayment: (id: string) =>
+    request<{
+      orderId: string;
+      status: string;
+      mpStatus: string;
+    }>(`/orders/${encodeURIComponent(id)}/sync-payment`, {
+      method: 'POST',
+    }),
   getMyOrders: () => request<Order[]>('/orders/my'),
   getAdminSummary: () => request<AdminSummary>('/orders/admin/summary'),
   getAllOrders: (status?: OrderStatus | '') =>

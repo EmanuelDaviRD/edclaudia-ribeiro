@@ -12,6 +12,7 @@ export const env = {
   mpAccessToken: process.env.MP_ACCESS_TOKEN || '',
   mpWebhookSecret: process.env.MP_WEBHOOK_SECRET || '',
   adminRecoveryCode: process.env.ADMIN_RECOVERY_CODE || '',
+  backendUrl: process.env.BACKEND_URL || '',
   freeShippingThreshold: Number(process.env.FREE_SHIPPING_THRESHOLD || 299),
   defaultShippingCost: Number(process.env.DEFAULT_SHIPPING_COST || 24.9),
 };

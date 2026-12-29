@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { CheckCircle2, LogOut, MapPin, Package, Plus, ShoppingBag } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  LogOut,
+  MapPin,
+  Package,
+  Plus,
+  QrCode,
+  RefreshCw,
+  ShoppingBag,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { api } from '../services/api';
@@ -39,6 +49,11 @@ export const AccountPage: React.FC = () => {
   const [orderSuccess, setOrderSuccess] = useState('');
   const [orderError, setOrderError] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
+
+  const [pixModalOpen, setPixModalOpen] = useState(false);
+  const [pixQrCode, setPixQrCode] = useState<string | null>(null);
+  const [pixCopyPaste, setPixCopyPaste] = useState<string | null>(null);
+  const [syncingPayment, setSyncingPayment] = useState<string | null>(null);
 
   const formatCep = (value: string): string => {
     const digits = value.replace(/\D/g, '');
@@ -153,6 +168,15 @@ export const AccountPage: React.FC = () => {
         return;
       }
 
+      if (res.payment?.pixQrCodeBase64 || res.payment?.pixCopyPaste) {
+        setPixQrCode(res.payment.pixQrCodeBase64 ?? null);
+        setPixCopyPaste(res.payment.pixCopyPaste ?? null);
+        setPixModalOpen(true);
+        clearCart();
+        await loadData();
+        return;
+      }
+
       setOrderSuccess(`Pedido #${res.order.id.slice(-8).toUpperCase()} criado com sucesso!`);
       clearCart();
       await loadData();
@@ -160,6 +184,20 @@ export const AccountPage: React.FC = () => {
       setOrderError(err instanceof Error ? err.message : 'Não foi possível finalizar o pedido.');
     } finally {
       setPlacingOrder(false);
+    }
+  };
+
+  const handleSyncPayment = async (orderId: string) => {
+    setSyncingPayment(orderId);
+    try {
+      await api.syncPayment(orderId);
+      await loadData();
+      setOrderSuccess('Pagamento sincronizado com sucesso!');
+      setTimeout(() => setOrderSuccess(''), 3000);
+    } catch (err) {
+      setOrderError(err instanceof Error ? err.message : 'Erro ao sincronizar pagamento.');
+    } finally {
+      setSyncingPayment(null);
     }
   };
 
@@ -456,6 +494,23 @@ export const AccountPage: React.FC = () => {
                       {formatBRL(order.total)}
                     </span>
                   </div>
+
+                  {order.status === 'PENDING' && (
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSyncPayment(order.id)}
+                        disabled={syncingPayment === order.id}
+                        className="px-4 py-2 rounded-full border border-terracotta text-terracotta text-xs font-semibold hover:bg-terracotta hover:text-silk transition-colors disabled:opacity-50 disabled:pointer-events-none"
+                      >
+                        {syncingPayment === order.id ? (
+                          <RefreshCw className="w-3 h-3 shrink-0" />
+                        ) : (
+                          'Pagar agora'
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
