@@ -9,7 +9,7 @@ const router = Router();
 
 const categorySchema = z.object({
   name: z.string().min(2, 'Nome da categoria é obrigatório.'),
-  slug: z.string().min(2).optional(),
+  slug: z.string().min(2).regex(/^[a-z0-9-]+$/, 'Slug deve conter apenas letras minúsculas, números e hífens.').optional(),
   imageUrl: z.string().url('URL de imagem inválida.').optional().nullable(),
 });
 

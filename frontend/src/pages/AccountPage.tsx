@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -53,6 +53,8 @@ export const AccountPage: React.FC = () => {
   const [pixQrCode, setPixQrCode] = useState<string | null>(null);
   const [pixCopyPaste, setPixCopyPaste] = useState<string | null>(null);
   const [syncingPaymentIds, setSyncingPaymentIds] = useState<Set<string>>(new Set());
+  const dataLoadedRef = useRef(false);
+  const syncInFlightRef = useRef(false);
 
   const formatCep = (value: string): string => {
     const digits = value.replace(/\D/g, '');
@@ -94,9 +96,17 @@ export const AccountPage: React.FC = () => {
   // Query params vindos do retorno do Mercado Pago (payment_id, collection_id, external_reference)
   const urlParams = new URLSearchParams(window.location.search);
   const urlPaymentId = urlParams.get('payment_id') || urlParams.get('collection_id');
-  const urlExternalReference = urlParams.get('external_reference');
+
+  // Carrega endereços e pedidos assim que o usuário está autenticado.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (dataLoadedRef.current) return;
+    loadData();
+    dataLoadedRef.current = true;
+  }, [isAuthenticated]);
 
   // Sincroniza automaticamente pedidos PENDING ao carregar a tela e sempre que a lista muda.
+  // Usa useRef para evitar loops: só dispara quando há pedidos PENDING e não há sync em andamento.
   useEffect(() => {
     if (!isAuthenticated || !orders.length) return;
 
@@ -106,38 +116,10 @@ export const AccountPage: React.FC = () => {
     const paymentId =
       urlPaymentId && /^\d+$/.test(urlPaymentId) ? urlPaymentId : undefined;
 
-    let hasPaid = false;
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
 
-    pendingOrders.forEach(async (order) => {
-      try {
-        const res = await api.syncPayment(order.id, paymentId);
-        if (res.status === 'PAID') {
-          hasPaid = true;
-          setOrderSuccess('Pagamento confirmado!');
-          setTimeout(() => setOrderSuccess(''), 3000);
-        }
-      } catch {
-        // Silencioso: sincronização em background, não trava a tela.
-      }
-    });
-
-    if (hasPaid) {
-      loadData();
-    }
-  }, [orders, isAuthenticated, urlPaymentId]);
-
-  // Auto-refresh leve: verifica pedidos PENDING a cada 10s enquanto houver algum na tela.
-  useEffect(() => {
-    const hasPending = orders.some((o) => o.status === 'PENDING');
-    if (!hasPending) return;
-
-    const paymentId =
-      urlPaymentId && /^\d+$/.test(urlPaymentId) ? urlPaymentId : undefined;
-
-    const interval = setInterval(async () => {
-      const pendingOrders = orders.filter((o) => o.status === 'PENDING');
-      if (pendingOrders.length === 0) return;
-
+    const runSync = async () => {
       let hasPaid = false;
 
       await Promise.allSettled(
@@ -150,7 +132,52 @@ export const AccountPage: React.FC = () => {
               setTimeout(() => setOrderSuccess(''), 3000);
             }
           } catch {
-            // Silencioso.
+            // Silencioso: sincronização em background, não trava a tela.
+          } finally {
+            syncInFlightRef.current = false;
+          }
+        })
+      );
+
+      if (hasPaid) {
+        loadData();
+      }
+    };
+
+    runSync();
+  }, [orders, isAuthenticated, urlPaymentId]);
+
+  // Auto-refresh leve: verifica pedidos PENDING a cada 10s enquanto houver algum na tela.
+  // Para assim que não houver mais PENDING ou quando o componente desmonta.
+  useEffect(() => {
+    const hasPending = orders.some((o) => o.status === 'PENDING');
+    if (!hasPending) return;
+
+    const paymentId =
+      urlPaymentId && /^\d+$/.test(urlPaymentId) ? urlPaymentId : undefined;
+
+    const interval = setInterval(async () => {
+      const currentPending = orders.filter((o) => o.status === 'PENDING');
+      if (currentPending.length === 0) return;
+
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+
+      let hasPaid = false;
+
+      await Promise.allSettled(
+        currentPending.map(async (order) => {
+          try {
+            const res = await api.syncPayment(order.id, paymentId);
+            if (res.status === 'PAID') {
+              hasPaid = true;
+              setOrderSuccess('Pagamento confirmado!');
+              setTimeout(() => setOrderSuccess(''), 3000);
+            }
+          } catch {
+            // Silencioso: não propaga erros de background.
+          } finally {
+            syncInFlightRef.current = false;
           }
         })
       );
@@ -233,9 +260,9 @@ export const AccountPage: React.FC = () => {
         return;
       }
 
-      if (res.payment?.pixQrCodeBase64 || res.payment?.pixCopyPaste) {
-        setPixQrCode(res.payment.pixQrCodeBase64 ?? null);
-        setPixCopyPaste(res.payment.pixCopyPaste ?? null);
+      if (res.payment?.qrCodeBase64 || res.payment?.qrCode) {
+        setPixQrCode(res.payment.qrCodeBase64 ?? null);
+        setPixCopyPaste(res.payment.qrCode ?? null);
         setPixModalOpen(true);
         clearCart();
         await loadData();

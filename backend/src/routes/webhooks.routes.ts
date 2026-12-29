@@ -1,27 +1,23 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import crypto from 'crypto';
 import { OrderStatus } from '@prisma/client';
-import { fetchMercadoPagoPayment } from '../lib/mercadopago';
+import { fetchMercadoPagoPayment, mapMercadoPagoStatus } from '../lib/mercadopago';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 
 const router = Router();
 
-function captureRawBody(req: Request, res: Response, next: NextFunction): void {
-  const chunks: Buffer[] = [];
-  req.on('data', (chunk: Buffer) => chunks.push(chunk));
-  req.on('end', () => {
-    (req as Request & { rawBody?: string }).rawBody = Buffer.concat(chunks).toString('utf8');
-    next();
-  });
-  req.on('error', next);
+// O raw body já foi capturado pelo middleware global em server.ts (antes do express.json()).
+// Este middleware apenas garante que rawBody esteja disponível e chama next().
+function captureRawBody(_req: Request, _res: Response, next: NextFunction): void {
+  next();
 }
 
 function verifyMercadoPagoSignature(req: Request): { valid: boolean; reason?: string } {
   const secret = env.mpWebhookSecret;
   if (!secret) {
-    console.warn('[Mercado Pago Webhook] MP_WEBHOOK_SECRET não definido — pulando validação de assinatura (ambiente local).');
-    return { valid: true };
+    // Falha fechada: sem segredo configurado, nenhum webhook é considerado autêntico.
+    return { valid: false, reason: 'MP_WEBHOOK_SECRET não configurado.' };
   }
 
   const signature = req.headers['x-signature'] as string | undefined;
@@ -55,24 +51,6 @@ function verifyMercadoPagoSignature(req: Request): { valid: boolean; reason?: st
   }
 
   return { valid: true };
-}
-
-function mapMercadoPagoStatus(mpStatus?: string): OrderStatus | null {
-  switch (mpStatus) {
-    case 'approved':
-      return OrderStatus.PAID;
-    case 'cancelled':
-    case 'rejected':
-    case 'refunded':
-    case 'charged_back':
-      return OrderStatus.CANCELED;
-    case 'pending':
-    case 'in_process':
-    case 'authorized':
-      return OrderStatus.PENDING;
-    default:
-      return null;
-  }
 }
 
 router.post('/mercadopago', captureRawBody, async (req, res, next) => {
@@ -141,19 +119,21 @@ router.post('/mercadopago', captureRawBody, async (req, res, next) => {
 
   const externalReference =
     mpPayment?.external_reference || (body.external_reference ? String(body.external_reference) : undefined);
-  const mpStatus = mpPayment?.status || (body.status ? String(body.status) : undefined);
-  const nextStatus = mapMercadoPagoStatus(mpStatus);
+  const mpStatusRaw = mpPayment?.status || (body.status ? String(body.status) : '');
+  const mpAmount = mpPayment?.transaction_amount ?? null;
+  const mpCurrency = mpPayment?.currency_id ?? null;
+  const nextStatus = mapMercadoPagoStatus(mpStatusRaw);
 
   console.log(
     `[Mercado Pago Webhook] external_reference=${externalReference ?? '(não informado)'} | ` +
-    `mpStatus=${mpStatus ?? '(não informado)'} | nextStatus=${nextStatus ?? '(não mapeado)'}`
+    `mpStatus=${mpStatusRaw ?? '(não informado)'} | nextStatus=${nextStatus ?? '(não mapeado)'}`
   );
 
   if (!nextStatus) {
     console.log(
-      `[Mercado Pago Webhook] Status não mapeado para OrderStatus: mpStatus=${mpStatus}. Ignorando atualização.`
+      `[Mercado Pago Webhook] Status não mapeado para OrderStatus: mpStatus=${mpStatusRaw}. Ignorando atualização.`
     );
-    res.status(200).json({ received: true, paymentId, status: mpStatus ?? 'unknown' });
+    res.status(200).json({ received: true, paymentId, status: mpStatusRaw ?? 'unknown' });
     return;
   }
 
@@ -173,6 +153,23 @@ router.post('/mercadopago', captureRawBody, async (req, res, next) => {
     );
     res.status(200).json({ received: true, orderFound: false, paymentId });
     return;
+  }
+
+  // Confere que o valor pago cobre o total do pedido antes de quitar.
+  if (nextStatus === OrderStatus.PAID && mpAmount !== null) {
+    const orderTotal = Number(order.total);
+    if (mpAmount < orderTotal || mpCurrency !== 'BRL') {
+      console.log(
+        `[Mercado Pago Webhook] Valor do pagamento não confere: pago=${mpAmount} ${mpCurrency} total=${orderTotal}. Mantendo PENDING.`
+      );
+      res.status(200).json({
+        received: true,
+        orderId: order.id,
+        status: order.status,
+        message: 'Valor do pagamento não confere com o total do pedido.',
+      });
+      return;
+    }
   }
 
   console.log(

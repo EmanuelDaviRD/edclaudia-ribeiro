@@ -3,18 +3,29 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { requireAuth, signToken } from '../middlewares/auth';
+import { requireAuth, revokeJti, signToken } from '../middlewares/auth';
 import { AppError } from '../middlewares/errorHandler';
 import crypto from 'crypto';
 import { env } from '../config/env';
+import jwt from 'jsonwebtoken';
 
 const router = Router();
 
 const registerSchema = z.object({
   name: z.string().min(2, 'Nome deve ter pelo menos 2 caracteres.'),
-  email: z.string().email('E-mail inválido.'),
+  email: z.string().email('E-mail inválido.').transform((v) => v.trim().toLowerCase()),
   password: z.string().min(6, 'A senha deve ter pelo menos 6 caracteres.'),
-  cpf: z.string().optional(),
+  cpf: z
+    .string()
+    .optional()
+    .refine(
+      (val) => {
+        if (!val) return true;
+        const digits = val.replace(/\D/g, '');
+        return digits.length === 11;
+      },
+      { message: 'CPF deve conter 11 dígitos numéricos.' }
+    ),
   phone: z
     .string()
     .optional()
@@ -29,7 +40,7 @@ const registerSchema = z.object({
 });
 
 const loginSchema = z.object({
-  email: z.string().email('E-mail inválido.'),
+  email: z.string().email('E-mail inválido.').transform((v) => v.trim().toLowerCase()),
   password: z.string().min(1, 'Informe sua senha.'),
 });
 
@@ -43,7 +54,10 @@ const addressSchema = z.object({
   complement: z.string().optional(),
   neighborhood: z.string().min(2, 'Informe o bairro.'),
   city: z.string().min(2, 'Informe a cidade.'),
-  state: z.string().length(2, 'UF deve ter 2 letras.'),
+  state: z.string().length(2, 'UF deve ter 2 letras.').refine(
+    (val) => /^[A-Z]{2}$/.test(val),
+    { message: 'UF deve conter 2 letras.' }
+  ),
 });
 
 const publicUserSelect = {
@@ -149,17 +163,11 @@ router.post('/admin/reset-password', async (req, res, next) => {
       throw new AppError('Recuperação de senha do Admin não configurada.', 500);
     }
 
-    // Comparação em tempo constante para evitar timing attack
+    // Comparação em tempo constante para evitar timing attack.
+    // Tamanhos diferentes já invalidam o código (sem oráculo de tamanho).
     const expected = Buffer.from(recoveryCode, 'utf8');
     const actual = Buffer.from(data.recoveryCode, 'utf8');
-    let expectedBuf = expected;
-    let actualBuf = actual;
-    if (expectedBuf.length !== actualBuf.length) {
-      const hash = crypto.createHash('sha256');
-      expectedBuf = hash.update(expectedBuf).digest();
-      actualBuf = hash.update(actualBuf).digest();
-    }
-    if (!crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
       throw new AppError('Código de segurança inválido.', 401);
     }
 
@@ -195,6 +203,29 @@ router.get('/me', requireAuth, async (req, res, next) => {
     }
 
     res.json(user);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Invalida o JWT atual adicionando seu JTI ao blocklist.
+ * Após o logout, o cliente deve descartar o token; requisições com esse
+ * token recebem 401 mesmo antes do vencimento natural.
+ */
+router.post('/logout', requireAuth, async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(204).send();
+      return;
+    }
+    const token = authHeader.slice(7).trim();
+    const decoded = jwt.decode(token) as { jti?: string } | null;
+    if (decoded?.jti) {
+      revokeJti(decoded.jti);
+    }
+    res.status(204).send();
   } catch (err) {
     next(err);
   }

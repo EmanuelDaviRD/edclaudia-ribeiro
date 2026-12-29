@@ -34,7 +34,17 @@ const updateCustomerSchema = z.object({
       },
       { message: 'Telefone deve conter 10 ou 11 dígitos numéricos.' }
     ),
-  cpf: z.string().optional(),
+  cpf: z
+    .string()
+    .optional()
+    .refine(
+      (val) => {
+        if (!val) return true;
+        const digits = val.replace(/\D/g, '');
+        return digits.length === 11;
+      },
+      { message: 'CPF deve conter 11 dígitos numéricos.' }
+    ),
 });
 
 const resetCustomerPasswordSchema = z.object({

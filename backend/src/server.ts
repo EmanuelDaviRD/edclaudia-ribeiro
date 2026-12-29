@@ -19,6 +19,9 @@ app.set('trust proxy', 1);
 
 app.disable('x-powered-by');
 
+// Desabilita ETag para evitar respostas 304 (Not Modified) em dados dinâmicos.
+app.set('etag', false);
+
 app.use(helmet());
 
 app.use(
@@ -27,6 +30,18 @@ app.use(
     credentials: true,
   })
 );
+// Captura o raw body de todas as requisições ANTES do express.json(),
+// para que rotas como webhooks possam validar assinaturas HMAC sobre o corpo original.
+app.use((req, res, next) => {
+  const chunks: Buffer[] = [];
+  req.on('data', (chunk: Buffer) => chunks.push(chunk));
+  req.on('end', () => {
+    (req as unknown as Request & { rawBody?: string }).rawBody = Buffer.concat(chunks).toString('utf8');
+    next();
+  });
+  req.on('error', next);
+});
+
 app.use(express.json({ limit: '5mb' }));
 
 const authLimiter = rateLimit({
@@ -40,6 +55,16 @@ const authLimiter = rateLimit({
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/admin/reset-password', authLimiter);
+
+const webhookLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  message: { error: 'Muitas requisições ao webhook. Tente novamente em 1 minuto.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use('/api/webhooks', webhookLimiter);
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -63,6 +88,22 @@ app.use((_req, res) => {
 });
 
 app.use(errorHandler);
+
+// Fail-fast: garante que variáveis críticas de ambiente estejam presentes
+// antes de subir o servidor, evitando que a autenticação falhe silenciosamente em runtime.
+const requiredEnv = ['jwtSecret', 'databaseUrl'];
+const requiredInProduction = ['mpWebhookSecret', 'adminRecoveryCode', 'backendUrl'];
+const isProduction = env.nodeEnv === 'production';
+
+const missing = [
+  ...requiredEnv.filter((key) => !env[key as keyof typeof env]),
+  ...(isProduction ? requiredInProduction.filter((key) => !env[key as keyof typeof env]) : []),
+];
+if (missing.length > 0) {
+  throw new Error(
+    `Variáveis de ambiente obrigatórias não definidas: ${missing.join(', ')}. Verifique o arquivo .env.`
+  );
+}
 
 app.listen(env.port, () => {
   console.log(`Edclaudia Ribeiro API rodando em http://localhost:${env.port}`);

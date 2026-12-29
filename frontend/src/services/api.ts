@@ -42,6 +42,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
+    // Desabilita cache do navegador para dados dinâmicos, evitando respostas 304 estaleiras.
+    cache: options.cache ?? 'no-store',
   });
 
   if (res.status === 204) {
@@ -252,8 +254,6 @@ export const api = {
         qrCode?: string;
         qrCodeBase64?: string;
         ticketUrl?: string;
-        pixQrCodeBase64?: string;
-        pixCopyPaste?: string;
         initPoint?: string;
         sandboxInitPoint?: string;
         preferenceId?: string;

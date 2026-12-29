@@ -6,7 +6,6 @@ import {
   createPixPayment,
   createCheckoutPreference,
   fetchMercadoPagoPayment,
-  mapMercadoPagoStatus,
 } from '../lib/mercadopago';
 import { prisma } from '../lib/prisma';
 import { requireAdmin, requireAuth } from '../middlewares/auth';
@@ -29,8 +28,16 @@ const createOrderSchema = z.object({
 });
 
 const updateStatusSchema = z.object({
-  status: z.nativeEnum(OrderStatus).optional(),
+  status: z.nativeEnum(OrderStatus),
   trackingCode: z.string().optional().nullable(),
+});
+
+const validateCouponSchema = z.object({
+  code: z.string().min(1, 'Informe um código de cupom.'),
+});
+
+const syncPaymentSchema = z.object({
+  paymentId: z.string().regex(/^\d+$/, 'paymentId deve ser numérico.').optional().nullable(),
 });
 
 const orderInclude = {
@@ -58,10 +65,8 @@ const orderInclude = {
 
 router.post('/validate-coupon', async (req, res, next) => {
   try {
-    const code = String(req.body?.code || '').trim().toUpperCase();
-    if (!code) {
-      throw new AppError('Informe um código de cupom.', 400);
-    }
+    const data = validateCouponSchema.parse(req.body);
+    const code = data.code.trim().toUpperCase();
 
     const coupon = await prisma.coupon.findUnique({ where: { code } });
     if (!coupon || !coupon.active) {
@@ -234,7 +239,12 @@ router.post('/', requireAuth, async (req, res, next) => {
         if (mpPayment?.id && hasQrCode) {
           await prisma.order.update({
             where: { id: order.id },
-            data: { externalPaymentId: String(mpPayment.id) },
+            data: {
+              externalPaymentId: String(mpPayment.id),
+              ...(mpPayment.point_of_interaction?.transaction_data?.ticket_url
+                ? { checkoutUrl: mpPayment.point_of_interaction.transaction_data.ticket_url }
+                : {}),
+            },
           });
 
           paymentInfo = {
@@ -243,7 +253,6 @@ router.post('/', requireAuth, async (req, res, next) => {
             qrCode: mpPayment.point_of_interaction?.transaction_data?.qr_code,
             qrCodeBase64: mpPayment.point_of_interaction?.transaction_data?.qr_code_base64,
             ticketUrl: mpPayment.point_of_interaction?.transaction_data?.ticket_url,
-            pixCopyPaste: mpPayment.point_of_interaction?.transaction_data?.ticket_url,
           };
         } else {
           console.warn(
@@ -266,9 +275,10 @@ router.post('/', requireAuth, async (req, res, next) => {
           });
 
           if (preference?.id) {
+            const checkoutUrl = preference.initPoint || preference.sandboxInitPoint;
             await prisma.order.update({
               where: { id: order.id },
-              data: { externalPaymentId: String(preference.id) },
+              data: { externalPaymentId: String(preference.id), ...(checkoutUrl ? { checkoutUrl } : {}) },
             });
 
             paymentInfo = {
@@ -302,9 +312,10 @@ router.post('/', requireAuth, async (req, res, next) => {
           });
 
           if (preference?.id) {
+            const checkoutUrl = preference.initPoint || preference.sandboxInitPoint;
             await prisma.order.update({
               where: { id: order.id },
-              data: { externalPaymentId: String(preference.id) },
+              data: { externalPaymentId: String(preference.id), ...(checkoutUrl ? { checkoutUrl } : {}) },
             });
 
             paymentInfo = {
@@ -340,9 +351,10 @@ router.post('/', requireAuth, async (req, res, next) => {
         });
 
         if (preference?.id) {
+          const checkoutUrl = preference.initPoint || preference.sandboxInitPoint;
           await prisma.order.update({
             where: { id: order.id },
-            data: { externalPaymentId: String(preference.id) },
+            data: { externalPaymentId: String(preference.id), ...(checkoutUrl ? { checkoutUrl } : {}) },
           });
 
           paymentInfo = {
@@ -351,12 +363,16 @@ router.post('/', requireAuth, async (req, res, next) => {
             sandboxInitPoint: preference.sandboxInitPoint,
             preferenceId: String(preference.id),
           };
+        } else {
+          throw new AppError('Não foi possível gerar a preferência de checkout do cartão.', 502);
         }
       } catch (mpError) {
+        if (mpError instanceof AppError) throw mpError;
         console.error(
           '[Mercado Pago] Falha ao gerar preferência de checkout:',
           mpError instanceof Error ? mpError.stack ?? mpError.message : String(mpError)
         );
+        throw new AppError('Não foi possível gerar a preferência de checkout do cartão.', 502);
       }
     }
 
@@ -562,10 +578,28 @@ router.post('/:id/sync-payment', requireAuth, async (req, res, next) => {
       throw new AppError('Mercado Pago não configurado no servidor.', 500);
     }
 
-    const rawPaymentId = req.body?.paymentId ?? req.query.paymentId;
-    const paymentId = rawPaymentId ? String(rawPaymentId) : undefined;
+    const syncData = syncPaymentSchema.parse({
+      ...(req.body || {}),
+      ...(req.query.paymentId ? { paymentId: req.query.paymentId } : {}),
+    });
+    const paymentId = syncData.paymentId ?? undefined;
 
-    let mpPayment: any = null;
+    interface MercadoPagoPayment {
+      id?: string | number;
+      status?: string;
+      transaction_amount?: number;
+      currency_id?: string;
+      external_reference?: string;
+      point_of_interaction?: {
+        transaction_data?: {
+          qr_code?: string;
+          qr_code_base64?: string;
+          ticket_url?: string;
+        };
+      };
+    }
+
+    let mpPayment: MercadoPagoPayment | null = null;
 
     // 1. paymentId numérico puro -> consulta direta por ID no Mercado Pago
     if (paymentId && /^\d+$/.test(paymentId)) {
@@ -587,7 +621,7 @@ router.post('/:id/sync-payment', requireAuth, async (req, res, next) => {
           const searchData = await searchRes.json();
           const results = Array.isArray(searchData?.results) ? searchData.results : [];
           // Prioriza pagamento aprovado; senão fica com o mais recente
-          const approved = results.find((p: any) => p.status === 'approved');
+          const approved = results.find((p: MercadoPagoPayment) => p.status === 'approved');
           mpPayment = approved ?? results[0] ?? null;
         }
       } catch {
@@ -606,7 +640,20 @@ router.post('/:id/sync-payment', requireAuth, async (req, res, next) => {
 
     const mpStatus = String(mpPayment.status ?? '');
     const mpPaymentId = String(mpPayment.id ?? '');
+    const mpAmount = Number(mpPayment.transaction_amount ?? 0);
+    const mpCurrency = String(mpPayment.currency_id ?? '');
     const isApproved = mpStatus === 'approved';
+
+    // Confere que o valor pago cobre o total do pedido (em BRL) antes de quitar.
+    if (isApproved && (mpAmount < Number(order.total) || mpCurrency !== 'BRL')) {
+      return res.status(200).json({
+        status: order.status,
+        orderId: order.id,
+        mpStatus,
+        mpPaymentId,
+        message: 'Valor do pagamento não confere com o total do pedido. Aguardando revisão.',
+      });
+    }
 
     if (isApproved && order.status !== OrderStatus.PAID) {
       await prisma.$transaction(async (tx) => {

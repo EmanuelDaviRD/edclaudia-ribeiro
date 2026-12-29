@@ -38,7 +38,6 @@ export function errorHandler(
     if (err.code === 'P2002') {
       res.status(409).json({
         error: 'Registro duplicado. Verifique os campos únicos enviados.',
-        meta: err.meta,
       });
       return;
     }
@@ -54,6 +53,6 @@ export function errorHandler(
     }
   }
 
-  console.error('[Edclaudia Ribeiro API Error]:', err);
+  console.error('[Edclaudia Ribeiro API Error]', err instanceof Error ? err.message : String(err));
   res.status(500).json({ error: 'Erro interno do servidor.' });
 }

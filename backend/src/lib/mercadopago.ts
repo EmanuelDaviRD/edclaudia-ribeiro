@@ -142,12 +142,17 @@ export async function createPixPayment(input: CreatePixPaymentInput) {
   const [firstName, ...rest] = input.payerName.trim().split(/\s+/);
   const lastName = rest.join(' ') || firstName;
 
+  const notificationUrl = env.backendUrl
+    ? `${env.backendUrl}/api/webhooks/mercadopago`
+    : undefined;
+
   return payment.create({
     body: {
       transaction_amount: Number(input.amount.toFixed(2)),
       description: input.description,
       payment_method_id: 'pix',
       external_reference: input.orderId,
+      ...(notificationUrl ? { notification_url: notificationUrl } : {}),
       payer: {
         email: input.payerEmail,
         first_name: firstName,

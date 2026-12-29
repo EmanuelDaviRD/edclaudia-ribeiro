@@ -9,7 +9,7 @@ const router = Router();
 
 const brandSchema = z.object({
   name: z.string().min(2, 'Nome da marca é obrigatório.'),
-  slug: z.string().min(2).optional(),
+  slug: z.string().min(2).regex(/^[a-z0-9-]+$/, 'Slug deve conter apenas letras minúsculas, números e hífens.').optional(),
 });
 
 router.get('/', async (_req, res, next) => {
