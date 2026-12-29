@@ -36,8 +36,8 @@ const loginSchema = z.object({
 const addressSchema = z.object({
   cep: z
     .string()
-    .regex(/^\d{8}$/, 'CEP deve conter exatamente 8 dígitos numéricos.')
-    .transform((val) => val.replace(/\D/g, '')),
+    .transform((v) => v.replace(/\D/g, ''))
+    .pipe(z.string().length(8, 'CEP deve conter exatamente 8 dígitos numéricos.')),
   street: z.string().min(2, 'Informe a rua.'),
   number: z.string().min(1, 'Informe o número.'),
   complement: z.string().optional(),

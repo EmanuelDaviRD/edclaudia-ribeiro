@@ -103,7 +103,10 @@ export const AccountPage: React.FC = () => {
       return;
     }
     try {
-      const created = await api.createAddress(addrForm);
+      const created = await api.createAddress({
+        ...addrForm,
+        cep: addrForm.cep.replace(/\D/g, ''),
+      });
       setAddresses((prev) => [...prev, created]);
       setSelectedAddressId(created.id);
       setShowAddrForm(false);
@@ -117,7 +120,11 @@ export const AccountPage: React.FC = () => {
         state: 'SP',
       });
     } catch (err) {
-      setOrderError(err instanceof Error ? err.message : 'Erro ao salvar endereço.');
+      if (err && typeof err === 'object' && 'details' in err && Array.isArray((err as any).details) && (err as any).details.length > 0) {
+        setAddrError((err as any).details[0].message);
+      } else {
+        setAddrError(err instanceof Error ? err.message : 'Erro ao salvar endereço.');
+      }
     }
   };
 
