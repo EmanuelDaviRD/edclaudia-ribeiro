@@ -265,7 +265,7 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
-  syncPayment: (id: string) =>
+  syncPayment: (id: string, paymentId?: string) =>
     request<{
       orderId: string;
       status: string;
@@ -274,6 +274,7 @@ export const api = {
       mpPaymentId?: string;
     }>(`/orders/${encodeURIComponent(id)}/sync-payment`, {
       method: 'POST',
+      ...(paymentId ? { body: JSON.stringify({ paymentId }) } : {}),
     }),
   getMyOrders: () => request<Order[]>('/orders/my'),
   getAdminSummary: () => request<AdminSummary>('/orders/admin/summary'),

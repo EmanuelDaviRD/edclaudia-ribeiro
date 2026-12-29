@@ -8,7 +8,6 @@ import {
   Package,
   Plus,
   QrCode,
-  RefreshCw,
   ShoppingBag,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -53,7 +52,7 @@ export const AccountPage: React.FC = () => {
   const [pixModalOpen, setPixModalOpen] = useState(false);
   const [pixQrCode, setPixQrCode] = useState<string | null>(null);
   const [pixCopyPaste, setPixCopyPaste] = useState<string | null>(null);
-  const [syncingPayment, setSyncingPayment] = useState<string | null>(null);
+  const [syncingPaymentIds, setSyncingPaymentIds] = useState<Set<string>>(new Set());
 
   const formatCep = (value: string): string => {
     const digits = value.replace(/\D/g, '');
@@ -92,11 +91,77 @@ export const AccountPage: React.FC = () => {
     }
   };
 
+  // Query params vindos do retorno do Mercado Pago (payment_id, collection_id, external_reference)
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlPaymentId = urlParams.get('payment_id') || urlParams.get('collection_id');
+  const urlExternalReference = urlParams.get('external_reference');
+
+  // Sincroniza automaticamente pedidos PENDING ao carregar a tela e sempre que a lista muda.
   useEffect(() => {
-    if (isAuthenticated) {
+    if (!isAuthenticated || !orders.length) return;
+
+    const pendingOrders = orders.filter((o) => o.status === 'PENDING');
+    if (pendingOrders.length === 0) return;
+
+    const paymentId =
+      urlPaymentId && /^\d+$/.test(urlPaymentId) ? urlPaymentId : undefined;
+
+    let hasPaid = false;
+
+    pendingOrders.forEach(async (order) => {
+      try {
+        const res = await api.syncPayment(order.id, paymentId);
+        if (res.status === 'PAID') {
+          hasPaid = true;
+          setOrderSuccess('Pagamento confirmado!');
+          setTimeout(() => setOrderSuccess(''), 3000);
+        }
+      } catch {
+        // Silencioso: sincronização em background, não trava a tela.
+      }
+    });
+
+    if (hasPaid) {
       loadData();
     }
-  }, [isAuthenticated]);
+  }, [orders, isAuthenticated, urlPaymentId]);
+
+  // Auto-refresh leve: verifica pedidos PENDING a cada 10s enquanto houver algum na tela.
+  useEffect(() => {
+    const hasPending = orders.some((o) => o.status === 'PENDING');
+    if (!hasPending) return;
+
+    const paymentId =
+      urlPaymentId && /^\d+$/.test(urlPaymentId) ? urlPaymentId : undefined;
+
+    const interval = setInterval(async () => {
+      const pendingOrders = orders.filter((o) => o.status === 'PENDING');
+      if (pendingOrders.length === 0) return;
+
+      let hasPaid = false;
+
+      await Promise.allSettled(
+        pendingOrders.map(async (order) => {
+          try {
+            const res = await api.syncPayment(order.id, paymentId);
+            if (res.status === 'PAID') {
+              hasPaid = true;
+              setOrderSuccess('Pagamento confirmado!');
+              setTimeout(() => setOrderSuccess(''), 3000);
+            }
+          } catch {
+            // Silencioso.
+          }
+        })
+      );
+
+      if (hasPaid) {
+        await loadData();
+      }
+    }, 10_000);
+
+    return () => clearInterval(interval);
+  }, [orders, urlPaymentId]);
 
   if (loading) {
     return (
@@ -187,17 +252,21 @@ export const AccountPage: React.FC = () => {
     }
   };
 
-  const handleSyncPayment = async (orderId: string) => {
-    setSyncingPayment(orderId);
+  const handleSyncPayment = async (orderId: string, paymentId?: string) => {
+    setSyncingPaymentIds((prev) => new Set([...prev, orderId]));
     try {
-      const res = await api.syncPayment(orderId);
+      const res = await api.syncPayment(orderId, paymentId);
       await loadData();
       setOrderSuccess(res.message || 'Pagamento sincronizado com sucesso!');
       setTimeout(() => setOrderSuccess(''), 3000);
     } catch (err) {
       setOrderError(err instanceof Error ? err.message : 'Erro ao sincronizar pagamento.');
     } finally {
-      setSyncingPayment(null);
+      setSyncingPaymentIds((prev) => {
+        const next = new Set(prev);
+        next.delete(orderId);
+        return next;
+      });
     }
   };
 
@@ -495,20 +564,16 @@ export const AccountPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {order.status === 'PENDING' && (
+                  {order.status === 'PENDING' && order.checkoutUrl && (
                     <div className="mt-3 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleSyncPayment(order.id)}
-                        disabled={syncingPayment === order.id}
-                        className="px-4 py-2 rounded-full border border-terracotta text-terracotta text-xs font-semibold hover:bg-terracotta hover:text-silk transition-colors disabled:opacity-50 disabled:pointer-events-none"
+                      <a
+                        href={order.checkoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-2 rounded-full border border-terracotta text-terracotta text-xs font-semibold hover:bg-terracotta hover:text-silk transition-colors"
                       >
-                        {syncingPayment === order.id ? (
-                          <RefreshCw className="w-3 h-3 shrink-0" />
-                        ) : (
-                          'Pagar agora'
-                        )}
-                      </button>
+                        Finalizar pagamento
+                      </a>
                     </div>
                   )}
                 </div>

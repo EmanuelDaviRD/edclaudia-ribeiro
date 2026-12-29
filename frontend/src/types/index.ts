@@ -160,6 +160,7 @@ export interface Order {
   paymentMethod: string;
   externalPaymentId?: string | null;
   trackingCode?: string | null;
+  checkoutUrl?: string | null;
   createdAt: string;
   user?: {
     id: string;
