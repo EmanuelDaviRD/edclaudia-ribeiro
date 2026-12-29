@@ -11,6 +11,7 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   mpAccessToken: process.env.MP_ACCESS_TOKEN || '',
   mpWebhookSecret: process.env.MP_WEBHOOK_SECRET || '',
+  adminRecoveryCode: process.env.ADMIN_RECOVERY_CODE || '',
   freeShippingThreshold: Number(process.env.FREE_SHIPPING_THRESHOLD || 299),
   defaultShippingCost: Number(process.env.DEFAULT_SHIPPING_COST || 24.9),
 };

@@ -5,6 +5,8 @@ import { Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { requireAuth, signToken } from '../middlewares/auth';
 import { AppError } from '../middlewares/errorHandler';
+import crypto from 'crypto';
+import { env } from '../config/env';
 
 const router = Router();
 
@@ -123,6 +125,56 @@ router.post('/login', async (req, res, next) => {
         createdAt: user.createdAt,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const adminResetPasswordSchema = z.object({
+  email: z.string().email('E-mail inválido.'),
+  recoveryCode: z.string().min(1, 'Código de segurança é obrigatório.'),
+  newPassword: z.string().min(6, 'A nova senha deve ter pelo menos 6 caracteres.'),
+});
+
+/**
+ * Redefinição de senha do Admin via código secreto de recuperação.
+ * Protegida por authLimiter no servidor. Não expõe dados sensíveis.
+ */
+router.post('/admin/reset-password', async (req, res, next) => {
+  try {
+    const data = adminResetPasswordSchema.parse(req.body);
+
+    const recoveryCode = env.adminRecoveryCode;
+    if (!recoveryCode) {
+      throw new AppError('Recuperação de senha do Admin não configurada.', 500);
+    }
+
+    // Comparação em tempo constante para evitar timing attack
+    const expected = Buffer.from(recoveryCode, 'utf8');
+    const actual = Buffer.from(data.recoveryCode, 'utf8');
+    let expectedBuf = expected;
+    let actualBuf = actual;
+    if (expectedBuf.length !== actualBuf.length) {
+      const hash = crypto.createHash('sha256');
+      expectedBuf = hash.update(expectedBuf).digest();
+      actualBuf = hash.update(actualBuf).digest();
+    }
+    if (!crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      throw new AppError('Código de segurança inválido.', 401);
+    }
+
+    const user = await prisma.user.findUnique({ where: { email: data.email.toLowerCase().trim() } });
+    if (!user || user.role !== Role.ADMIN) {
+      throw new AppError('Administrador não encontrado.', 404);
+    }
+
+    const passwordHash = await bcrypt.hash(data.newPassword, 10);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+    });
+
+    res.json({ message: 'Senha do administrador redefinida com sucesso.' });
   } catch (err) {
     next(err);
   }

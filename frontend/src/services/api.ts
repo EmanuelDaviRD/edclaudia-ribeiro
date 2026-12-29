@@ -281,6 +281,34 @@ export const api = {
     }>>('/users'),
   getAdminCustomerById: (id: string) =>
     request(`/users/${encodeURIComponent(id)}`),
+  updateAdminCustomer: (id: string, payload: {
+    name?: string;
+    email?: string;
+    phone?: string | null;
+    cpf?: string | null;
+  }) =>
+    request(`/users/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  resetCustomerPassword: (id: string, newPassword: string) =>
+    request<{ message: string }>(`/users/${encodeURIComponent(id)}/password`, {
+      method: 'PATCH',
+      body: JSON.stringify({ newPassword }),
+    }),
+  deleteAdminCustomer: (id: string) =>
+    request<void>(`/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  adminResetPassword: (payload: {
+    email: string;
+    recoveryCode: string;
+    newPassword: string;
+  }) =>
+    request<{ message: string }>('/auth/admin/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   updateOrderStatus: (id: string, payload: { status?: OrderStatus; trackingCode?: string | null }) =>
     request<Order>(`/orders/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
