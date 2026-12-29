@@ -25,32 +25,38 @@ function verifyMercadoPagoSignature(req: Request): { valid: boolean; reason?: st
     return { valid: false, reason: 'Header x-signature ausente.' };
   }
 
-  let timestamp = '';
+  // O Mercado Pago envia x-signature no formato: ts=<timestamp>,v1=<hash_hex>
+  let ts = '';
   let v1 = '';
   for (const part of signature.split(',')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
-    const key = part.slice(0, eq);
-    const value = part.slice(eq + 1);
-    if (key === 't') timestamp = value;
+    const key = part.slice(0, eq).trim();
+    const value = part.slice(eq + 1).trim();
+    if (key === 'ts') ts = value;
     if (key === 'v1') v1 = value;
   }
 
-  if (!timestamp || !v1) {
+  if (!ts || !v1) {
     return { valid: false, reason: 'Formato de assinatura inválido.' };
   }
 
   // Valida frescor do timestamp (replay attack): janela de 5 minutos.
-  // O Mercado Pago envia `t` em milissegundos; aceita também segundos para robustez.
-  const tsNum = Number(timestamp);
-  const tsMs = Number.isFinite(tsNum) && tsNum > 1e12 ? tsNum : tsNum * 1000;
-  const nowMs = Date.now();
-  if (Math.abs(nowMs - tsMs) > 5 * 60 * 1000) {
+  // O Mercado Pago envia `ts` em segundos; aceita também milissegundos para robustez.
+  const tsNum = Number(ts);
+  if (!Number.isFinite(tsNum)) {
+    return { valid: false, reason: 'Timestamp do webhook inválido.' };
+  }
+  const tsSeconds = tsNum > 1e12 ? tsNum / 1000 : tsNum;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - tsSeconds) > 300) {
     return { valid: false, reason: 'Timestamp do webhook fora da janela de 5 minutos.' };
   }
 
-  const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
-  const payload = `${timestamp}.${rawBody}`;
+  // Manifest oficial do Mercado Pago: id:<data.id>;request-id:<x-request-id>;ts:<ts>;
+  const dataId = String((req.body as { data?: { id?: string } })?.data?.id ?? '').trim();
+  const requestId = String(req.headers['x-request-id'] ?? '').trim();
+  const payload = `id:${dataId};request-id:${requestId};ts:${ts};`;
   const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
 
   const expectedBuf = Buffer.from(expected, 'hex');
